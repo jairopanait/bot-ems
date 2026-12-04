@@ -80,7 +80,7 @@ function register(client, config) {
         return submission.reply({ content: "El número de medkits debe ser un número entero mayor que cero.", ephemeral: true });
       }
       const medkits = Number(medkitsText);
-      const total = medkits * 3000;
+      const total = medkits * 4000;
       const hospital = total * 0.8;
       const ems = total * 0.2;
       await submission.deferReply({ ephemeral: true });
