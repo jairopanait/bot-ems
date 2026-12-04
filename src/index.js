@@ -25,6 +25,7 @@ const roleRemoval = require("./features/role-removal");
 const hospitalLocations = require("./features/hospital-locations");
 const emsImportantPoints = require("./features/ems-important-points");
 const emsResuscitationGuide = require("./features/ems-resuscitation-guide");
+const emsDepartureAlert = require("./features/ems-departure-alert");
 
 const client = new Client({
   intents: [
@@ -36,7 +37,7 @@ const client = new Client({
   ]
 });
 
-const features = [birthdays, postulations, faction, inactivity, h50, emsQuestionnaire, resignations, commandLogs, otc, rankRequest, voiceDistribution, noticeRoles, medkitSales, roleCommandsPanel, botGuidePanel, writtenPostulationsGuide, instructionGuide, operationsGuidePanels, resignationGuide, promotions, roleRemoval, hospitalLocations, emsImportantPoints, emsResuscitationGuide];
+const features = [birthdays, postulations, faction, inactivity, h50, emsQuestionnaire, resignations, commandLogs, otc, rankRequest, voiceDistribution, noticeRoles, medkitSales, roleCommandsPanel, botGuidePanel, writtenPostulationsGuide, instructionGuide, operationsGuidePanels, resignationGuide, promotions, roleRemoval, hospitalLocations, emsImportantPoints, emsResuscitationGuide, emsDepartureAlert];
 for (const feature of features) feature.register(client, config);
 
 client.once(Events.ClientReady, async (readyClient) => {
