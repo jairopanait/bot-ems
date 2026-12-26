@@ -80,4 +80,4 @@ function register(client, config) {
   });
 }
 
-module.exports = { name: "distribución de voz", commands: [], register };
+module.exports = { isDistributionChannel: (id) => LINES.some((line) => line.channelId === id), name: "distribución de voz", commands: [], register };
