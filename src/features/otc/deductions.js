@@ -5,6 +5,7 @@ const {
   StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, escapeMarkdown
 } = require("discord.js");
 const { createJsonStore } = require("../../storage");
+const { safeExit } = require("./timecards-web");
 const { stamp, monday } = require("./weekly-cards");
 
 const prefix = "otc-rest:";
@@ -20,10 +21,14 @@ const span = c => stamp(c.start) + " → " + stamp(c.end);
 const statuses = {
   pending: "Pendiente de decisión",
   approved: "Aprobada · pendiente de aplicar en OTC",
+  applying: "Aplicando en OTC…",
+  applied: "Aplicada y verificada en OTC",
+  review: "Sin confirmar · revisar en OTC",
+  cancelled: "Cerrada sin aplicar",
   rejected: "Rechazada",
   manual: "Aplicación confirmada por un superior en OTC"
 };
-const unresolved = r => ["pending", "approved"].includes(r.status);
+const unresolved = r => ["pending", "approved", "applying", "review"].includes(r.status);
 const reviewChannelId = "1129103832346017842";
 
 function selection(session, page) {
@@ -31,7 +36,7 @@ function selection(session, page) {
   const select = new StringSelectMenuBuilder().setCustomId(prefix + "pick:" + session.token)
     .setPlaceholder("Elige tu fichaje cerrado")
     .addOptions(session.cards.slice(offset, offset + 25).map((c, i) => ({
-      label: span(c), description: duration((c.end - c.start) / 60000), value: String(offset + i)
+      label: span(c), description: duration(Math.floor((c.end - c.start) / 60000)), value: String(offset + i)
     })));
   const components = [row(select)];
   const nav = [];
@@ -43,7 +48,7 @@ function selection(session, page) {
 
 function review(r) {
   const embed = new EmbedBuilder().setTitle("Resta de horas · " + statuses[r.status])
-    .setColor(r.status === "pending" ? 0xe67e22 : 0x7b1113)
+    .setColor(unresolved(r) ? 0xe67e22 : ["applied", "manual"].includes(r.status) ? 0x218654 : 0x7b1113)
     .addFields(
       { name: "Empleado", value: escapeMarkdown(r.name).slice(0, 200) + " · " + r.userId },
       { name: "Fichaje · Madrid", value: span(r) },
@@ -52,29 +57,61 @@ function review(r) {
       { name: "Motivo", value: escapeMarkdown(r.reason).slice(0, 1024) }
     ).setFooter({ text: r.source }).setTimestamp(r.created);
   const items = [];
+  if (r.reviewer) embed.addFields({ name: "Revisado por", value: "<@" + r.reviewer + ">" });
   if (r.status === "pending") {
-    embed.setDescription("Aceptar registra la decisión. La salida deberá corregirse en List View → Edit.");
+    embed.setDescription(r.cardId
+      ? "Aceptar descontará el tiempo en OTC si el fichaje sigue intacto."
+      : "Revisión manual. Aceptar solo registra la decisión. Comprueba el fichaje en OTC.");
     items.push(button("approve:" + r.id, "Aceptar", ButtonStyle.Success), button("reject:" + r.id, "Denegar", ButtonStyle.Danger));
-  } else if (r.status === "approved") {
-    embed.setDescription("Verifica usuario, entrada y salida original antes de editar. Si ya está corregido, no vuelvas a descontar.");
+  } else if (r.status === "applying") {
+    embed.setDescription("Espera la comprobación de la salida. No edites el turno mientras tanto.");
+  } else if (r.status === "applied") {
+    embed.setDescription("Salida confirmada en OTC · " + stamp(r.confirmedEnd));
+  } else if (["approved", "review"].includes(r.status)) {
+    embed.setDescription("Comprueba el turno en List View antes de actuar. Si la salida ya coincide con la propuesta, no vuelvas a descontar.");
+    items.push(button("cancel:" + r.id, "Cerrar sin aplicar"));
     items.push(button("done:" + r.id, "Ya lo apliqué en OTC", ButtonStyle.Primary));
   }
   return { embeds: [embed], components: items.length ? [row(...items)] : [], allowedMentions: { parse: [] } };
 }
 
-function createDeductions({ client, config, credentials, otc, weekly, now, roleId, channelId }) {
+function createDeductions({ client, config, credentials, otc, admin, weekly, now, roleId, channelId }) {
   const store = createJsonStore(path.join(config.dataDir, "otc-private"), "deductions-" + config.guildId + ".json", {}, { privateFile: true });
   const sessions = new Map();
   const allowed = member => member?.roles?.cache?.has(roleId) && !member.user?.bot;
 
+  const searching = new Set();
   async function open(i) {
+    const id = i.user.id;
+    if (searching.has(id)) return i.reply({ ...privateReply, content: "Ya estoy consultando tus fichajes." });
+    searching.add(id);
+    try { return await loadCards(i); } finally { searching.delete(id); }
+  }
+
+  async function loadCards(i) {
     await i.deferReply(privateReply);
     const id = i.user.id;
     const credential = credentials.get(id);
     if (!credential) return i.editReply("Vincula primero tu cuenta con ENTRADA o SALIDA.");
     const { user } = await otc.authenticate({ discordId: id, credential });
     if (String(user.UserName) !== id) return i.editReply("No se pudo verificar tu cuenta.");
-    const { cards, source } = await weekly.search(id);
+    const uid = String(user.UserId);
+    let cards, source;
+    if (admin && /^[1-9]\d*$/.test(uid)) {
+      try {
+        const time = now();
+        cards = await admin.listCards(id, uid, monday(time), stamp(time).slice(0, 10));
+        source = "Fichajes verificados en OTC";
+        console.log("Restas OTC: consulta de List View completada.");
+      } catch {
+        console.warn("Restas OTC: no se pudo consultar List View. Solo revisión manual.");
+      }
+    }
+    if (!cards) {
+      const fallback = await weekly.search(id);
+      cards = fallback.cards;
+      source = fallback.source + " · Solo revisión manual";
+    }
     const closed = (cards || []).filter(c => c.username === id && c.end && c.end > c.start && c.end <= now() &&
       stamp(c.start).slice(0, 10) >= monday(now()));
     if (!closed.length) return i.editReply("No hay fichajes cerrados disponibles de esta semana. " + source + ".");
@@ -120,13 +157,20 @@ function createDeductions({ client, config, credentials, otc, weekly, now, roleI
     }
     const records = store.read();
     if (Object.values(records).some(r => r.userId === id && r.start === c.start &&
-        (unresolved(r) || (r.status === "manual" && r.end === c.end)))) {
+        (unresolved(r) || (["manual", "applied"].includes(r.status) && r.end === c.end)))) {
       return i.editReply({ content: "Ya hay una solicitud para ese fichaje. Comprueba su estado antes de repetirla.", components: [] });
     }
     const request = {
       id: randomUUID(), userId: id, name: c.name, start: c.start, end: c.end,
       source: session.source, minutes, reason, created: now(), status: "pending"
     };
+    if (c.uid && c.cardId && admin) {
+      try {
+        safeExit(request);
+        request.uid = c.uid;
+        request.cardId = c.cardId;
+      } catch { request.source += " · Solo revisión manual"; }
+    }
     records[request.id] = request;
     store.write(records);
     try {
@@ -150,24 +194,76 @@ function createDeductions({ client, config, credentials, otc, weekly, now, roleI
     // Read, check and commit synchronously before any notification, including across simultaneous clicks.
     const records = store.read();
     const r = Object.hasOwn(records, key) && records[key];
-    if (!r || r.status !== (action === "done" ? "approved" : "pending")) return reply("Esta solicitud ya se gestionó o no existe.");
+    const finalizing = action === "done" || action === "cancel";
+    if (!r || !(finalizing ? ["approved", "review"].includes(r.status) : r.status === "pending")) {
+      return reply("Esta solicitud ya se gestionó o no existe.");
+    }
     if (r.userId === i.user.id) return reply("Otra persona debe gestionar tu solicitud.");
-    if (action === "done") {
-      r.status = "manual";
+    if (finalizing) {
+      r.status = action === "done" ? "manual" : "cancelled";
       r.completedBy = i.user.id;
       r.completedAt = now();
     } else {
-      r.status = action === "approve" ? "approved" : "rejected";
+      r.status = action === "reject" ? "rejected" : r.cardId && admin ? "applying" : "approved";
       r.reviewer = i.user.id;
       r.decidedAt = now();
     }
+    if (r.status === "applying") r.messageId = i.message?.id;
     store.write(records);
-    const result = review(r);
+    if (r.status === "applying") {
+      // The durable claim precedes the first await. A second click or a restart
+      // must never submit a second Save, even if Discord did not see our reply.
+      try {
+        await i.deferUpdate();
+        await i.editReply({ content: "", ...review(r) });
+        const exit = safeExit(r);
+        const result = await admin.deduct(r);
+        if (result?.cardId !== r.cardId || result.end !== exit) throw new Error();
+        r.status = "applied";
+        console.log("Restas OTC: salida corregida y verificada.");
+        r.confirmedEnd = exit;
+        r.completedAt = now();
+      } catch {
+        r.status = "review";
+        console.warn("Restas OTC: operación sin confirmar. Revisar la solicitud en Discord.");
+      }
+      const latest = store.read();
+      if (latest[key]?.status !== "applying") return;
+      latest[key] = r;
+      store.write(latest);
+      notify(r);
+      const payload = { content: "", ...review(r) };
+      if (i.deferred) {
+        try { return await i.editReply(payload); }
+        catch { return i.message.edit(payload); }
+      }
+      return i.update(payload);
+    }
+    notify(r);
+    return i.update({ content: "", ...review(r) });
+  }
+
+  function notify(r) {
     client.users.send(r.userId, {
-      content: "Resta de " + duration(r.minutes) + " · " + span(r) + "\n" + statuses[r.status],
+      content: "Resta de " + duration(r.minutes) + " · " + span(r) + "\n" + statuses[r.status] +
+        (r.status === "applied" ? " · Nueva salida " + stamp(r.confirmedEnd) : ""),
       allowedMentions: { parse: [] }
     }).catch(() => {});
-    return i.update({ content: "", ...result });
+  }
+
+  async function recover() {
+    const records = store.read();
+    const interrupted = Object.values(records).filter(r => r.status === "applying");
+    if (!interrupted.length) return;
+    for (const r of interrupted) r.status = "review";
+    store.write(records);
+    const channel = await client.channels.fetch(reviewChannelId);
+    if (channel?.guildId !== config.guildId) return;
+    for (const r of interrupted) {
+      notify(r);
+      if (r.messageId) await channel.messages.edit(r.messageId, review(r))
+        .catch(() => console.warn("Restas OTC: no se pudo actualizar la revisión pendiente."));
+    }
   }
 
   async function handle(i) {
@@ -175,7 +271,7 @@ function createDeductions({ client, config, credentials, otc, weekly, now, roleI
     try {
       if (i.customId === "otc:subtract" && i.isButton() && i.guildId && i.channelId === channelId) return await open(i);
       const [action, key, arg] = i.customId.slice(prefix.length).split(":");
-      if (["approve", "reject", "done"].includes(action) && i.isButton()) return await reviewer(i, action, key);
+      if (["approve", "reject", "done", "cancel"].includes(action) && i.isButton()) return await reviewer(i, action, key);
       if (i.guildId && i.channelId === channelId) return await employee(i, action, key, arg);
     } catch {
       const content = "No se pudo confirmar la operación. Comprueba la solicitud antes de repetirla.";
@@ -184,7 +280,7 @@ function createDeductions({ client, config, credentials, otc, weekly, now, roleI
     }
   }
 
-  return { handle };
+  return { handle, recover };
 }
 
 module.exports = { createDeductions, prefix };

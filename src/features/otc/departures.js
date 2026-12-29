@@ -1,5 +1,5 @@
 const { createJsonStore } = require("../../storage");
-const { LOG_CHANNEL_ID } = require("../command-logs");
+const { LOG_CHANNEL_ID } = require("./onboarding");
 const { COMPANY_ID } = require("./client");
 
 const reasons = new Map([

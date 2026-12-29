@@ -31,6 +31,8 @@ function serializeAccounts(adapter) {
       const result = await adapter.create(data);
       return result === "created" ? onCreated() : { status: result };
     }),
+    listCards: (...args) => enqueue(() => adapter.listCards(...args)),
+    deduct: request => enqueue(() => adapter.deduct(request)),
     archive: id => enqueue(() => adapter.archive(id))
   };
 }
@@ -139,4 +141,4 @@ function registerOnboarding(client, config, { admin, otc, sheets }) {
   });
 }
 
-module.exports = { registerOnboarding, serializeAccounts };
+module.exports = { LOG_CHANNEL_ID, registerOnboarding, serializeAccounts };

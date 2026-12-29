@@ -63,7 +63,7 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
   });
   const weekly = createWeeklyCards(config, now);
   const deductions = createDeductions({
-    client, config, credentials, otc, weekly, now, roleId: ADMIN_ROLE_ID, channelId: PANEL_CHANNEL_ID
+    client, config, credentials, otc, admin, weekly, now, roleId: ADMIN_ROLE_ID, channelId: PANEL_CHANNEL_ID
   });
 
   async function clock(args) {
@@ -261,6 +261,7 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
 
   client.once(Events.ClientReady, () => {
     publishPanel().catch(() => console.error("No se pudo publicar el panel de fichaje OTC."));
+    deductions.recover().catch(() => console.error("No se pudieron recuperar las restas pendientes."));
     resumeActivityChecks();
   });
   client.on(Events.MessageCreate, async (message) => {

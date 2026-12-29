@@ -1,5 +1,6 @@
 // Normal T1 desktop forms. No saved browser profile or API token is needed.
 const { COMPANY_ID, COMPANY_NAME } = require("./client");
+const timecards = require("./timecards-web");
 const origin = "https://www.opentimeclock.com";
 const usersUrl = origin + "/t1/mUsers.html";
 const department = "Enfermero/a Aprendiz";
@@ -117,8 +118,8 @@ async function archiveEmployee(page, admin, discordId) {
 
 function createAdminWeb(admin, setupPage) {
   if (!admin?.username || !admin.password) return null;
-  async function run(id, task) {
-    ensure(/^\d{17,20}$/.test(id) && id !== admin.username);
+  async function run(id, task, timeEntry = false) {
+    ensure(/^\d{17,20}$/.test(id) && (timeEntry || id !== admin.username));
     const { chromium } = require("playwright-core");
     const browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium",
@@ -138,7 +139,24 @@ function createAdminWeb(admin, setupPage) {
       return await task(page);
     } finally { await browser.close().catch(() => {}); }
   }
+  function withEmployee(id, uid, task) {
+    return run(id, async page => {
+      const user = await findUser(page, id, admin.username);
+      ensure(user && ["Employee", "Admin", "Manager"].includes(user.role) && /^[1-9]\d*$/.test(uid));
+      // Cross-check the internal OTC ID from the employee login against the
+      // active Users row, even if a different account now uses the same name.
+      const linked = await page.locator("#tblEmployees tr").nth(user.index).evaluate((row, args) => {
+        const index = row.getAttribute("index");
+        const record = index != null && window.acEmployees?.[index];
+        return String(record?.UserId) === args.uid && String(record?.UserName) === args.id;
+      }, { uid, id });
+      ensure(linked);
+      return task(page, { username: id, uid, name: user.name });
+    }, true);
+  }
   return {
+    listCards: (id, uid, from, to) => withEmployee(id, uid, (page, user) => timecards.list(page, user, from, to)),
+    deduct: request => withEmployee(request.userId, request.uid, (page, user) => timecards.deduct(page, user, request)),
     create: data => run(data.discordId, page => createEmployee(page, admin, data)),
     archive: id => run(id, page => archiveEmployee(page, admin, id))
   };

@@ -42,7 +42,10 @@ test("Registro acotado al servidor, persistente, sin duplicados ni secretos ante
   let queries = 0;
   function start() {
     const client = new EventEmitter();
-    client.channels = { fetch: async () => ({ guildId: "ems", isTextBased: () => true, send: async p => logs.push(p) }) };
+    client.channels = { fetch: async id => {
+      assert.equal(id, "1586462175713558608");
+      return { guildId: "ems", isTextBased: () => true, send: async p => logs.push(p) };
+    } };
     registerDepartures(client, { guildId: "ems", dataDir }, { lookup: async () => {
       queries++;
       throw new Error("private");

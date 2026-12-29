@@ -16,7 +16,7 @@ const card = { username: employee, name: "Prueba", start: Date.parse("2026-12-22
 const fields = { hours: "0", minutes: "30", reason: "Pausa" };
 const buttonId = (message, label) => message.components.flatMap(r => r.components).find(b => b.label === label).custom_id;
 
-function setup(t, cards = [card]) {
+function setup(t, cards = [card], adapter) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ems-restas-"));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const posts = [], replies = [];
@@ -34,9 +34,9 @@ function setup(t, cards = [card]) {
     users: { send: async (id, body) => replies.push({ id, body }) }
   };
   const restart = () => createDeductions({
-    config: { dataDir, guildId: "guild" }, roleId, channelId, client, now: () => time,
+    admin: adapter, config: { dataDir, guildId: "guild" }, roleId, channelId, client, now: () => time,
     credentials: { get: () => "private-value" },
-    otc: { authenticate: async () => ({ user: { UserName: employee } }) },
+    otc: { authenticate: async () => ({ user: { UserName: employee, UserId: 23 } }) },
     weekly: { search: async id => { assert.equal(id, employee); return { cards, source: "Recibos" }; } }
   });
   let workflow = restart();
@@ -45,13 +45,13 @@ function setup(t, cards = [card]) {
     const capture = async m => { output = JSON.parse(JSON.stringify(m)); };
     await workflow.handle({
       guildId: location === "dm" ? null : "guild", channel,
-      channelId: location || (/^otc-rest:(approve|reject|done):/.test(customId) ? reviewId : channelId),
+      channelId: location || (/^otc-rest:(approve|reject|done|cancel):/.test(customId) ? reviewId : channelId),
       customId, user: { id: user }, member: members.get(user),
       isButton: () => data === undefined, isModalSubmit: () => typeof data === "object",
       isStringSelectMenu: () => typeof data === "string", values: [data],
       fields: { getTextInputValue: key => data[key] },
       deferReply: async opts => assert.equal(opts.flags, MessageFlags.Ephemeral),
-      deferUpdate: async () => {}, reply: capture, editReply: capture, update: capture, showModal: capture
+      message: { id: "request" }, async deferUpdate() { this.deferred = true; }, reply: capture, editReply: capture, update: capture, showModal: capture
     });
     return output;
   }
@@ -65,7 +65,7 @@ function setup(t, cards = [card]) {
   }
   const stored = () => fs.readFileSync(path.join(dataDir, "otc-private/deductions-guild.json"), "utf8");
   return {
-    members, channel, posts, replies, form, submit, send, expire: () => { time += 300001; },
+    recover: () => workflow.recover(), members, channel, posts, replies, form, submit, send, expire: () => { time += 300001; },
     restart: () => { workflow = restart(); }, stored
   };
 }
@@ -171,4 +171,97 @@ test("Sin Reports, los recibos de salida sobreviven al reinicio solo en su servi
   time = Date.parse("2026-12-27T23:00:00Z");
   assert.equal((await session.search(employee)).cards.length, 0);
   assert.ok(!fs.readFileSync(filename, "utf8").includes(employee));
+});
+
+function live(t, deduct) {
+  return setup(t, [card], {
+    listCards: async (id, uid, from, to) => {
+      assert.deepEqual([id, uid, from, to], [employee, "23", "2026-12-21", "2026-12-24"]);
+      return [{ ...card, uid, cardId: "57" }];
+    },
+    deduct
+  });
+}
+
+test("Aceptar aplica una sola vez incluso con dos responsables y comprueba la salida antes del MD", async t => {
+  const calls = [];
+  const ctx = live(t, async r => {
+    calls.push(r.cardId);
+    assert.equal(r.userId, employee);
+    assert.equal(r.uid, "23");
+    assert.equal(r.status, "applying");
+    assert.equal(ctx.replies.length, 0);
+    return { cardId: "57", end: card.end - 1800000 };
+  });
+  await ctx.submit();
+  assert.match(JSON.stringify(ctx.posts[0]), /descontará/);
+  const accept = buttonId(ctx.posts[0], "Aceptar");
+  ctx.restart();
+  for (const actor of [employee, "otro"]) await ctx.send(accept, actor);
+  assert.deepEqual(calls, []);
+  const responses = await Promise.all([ctx.send(accept, admin), ctx.send(accept, second)]);
+  assert.match(JSON.stringify(responses), /Aplicada y verificada/);
+  assert.equal(ctx.replies.length, 1);
+  assert.match(ctx.replies[0].body.content, /Nueva salida .*20:16/);
+  ctx.restart();
+  await ctx.send(accept, admin);
+  assert.match((await ctx.submit()).content, /Ya hay/);
+  assert.deepEqual(calls, ["57"]);
+});
+
+test("Denegar no modifica OTC y un resultado dudoso requiere revisión sin reintento", async t => {
+  let n = 0;
+  const ctx = live(t, async () => {
+    n++;
+    return { cardId: "57", end: card.end };
+  });
+  await ctx.submit();
+  await ctx.send(buttonId(ctx.posts[0], "Denegar"), admin);
+  assert.equal(n, 0);
+  await ctx.submit();
+  const id = buttonId(ctx.posts[1], "Aceptar");
+  const reply = await ctx.send(id, admin);
+  assert.match(reply.embeds[0].title, /Sin confirmar/);
+  ctx.restart();
+  await ctx.send(id, second);
+  assert.equal(n, 1);
+  assert.match((await ctx.submit()).content, /Ya hay/);
+  await ctx.send(buttonId(reply, "Cerrar sin aplicar"), admin);
+  assert.match(ctx.replies.at(-1).body.content, /Cerrada sin aplicar/);
+});
+
+test("Al reiniciar con una edición interrumpida recupera la revisión sin una segunda escritura", async t => {
+  let writes = 0;
+  let entered, finish;
+  const started = new Promise(resolve => { entered = resolve; });
+  const ctx = live(t, async () => {
+    writes++;
+    entered();
+    return new Promise(resolve => { finish = resolve; });
+  });
+  await ctx.submit();
+  const id = buttonId(ctx.posts[0], "Aceptar");
+  const original = ctx.send(id, admin);
+  await started;
+  ctx.restart();
+  let payload;
+  ctx.channel.messages = { edit: async (mid, data) => { assert.equal(mid, "request"); payload = data; } };
+  await ctx.recover();
+  assert.match(payload.embeds[0].data.title, /Sin confirmar/);
+  finish();
+  await original;
+  await ctx.send(id, second);
+  assert.equal(writes, 1);
+  assert.equal(Object.values(JSON.parse(ctx.stored()))[0].status, "review");
+});
+
+test("La salida conserva los turnos de madrugada y bloquea horas ambiguas y duraciones inválidas", () => {
+  const { safeExit } = require("../src/features/otc/timecards-web");
+  const start = Date.parse("2026-12-22T22:00Z");
+  const end = Date.parse("2026-12-22T23:15Z");
+  assert.equal(safeExit({ start, end, minutes: 30 }), end - 1800000);
+  for (const minutes of [-1,0,75,0.5]) assert.throws(() => safeExit({ start, end, minutes }));
+  assert.throws(() => safeExit({ start, end:end+1000, minutes:10 }));
+  assert.throws(() => safeExit({ start:Date.parse("2026-10-24T23:00Z"),
+    end:Date.parse("2026-10-25T03:00Z"), minutes:30 }));
 });

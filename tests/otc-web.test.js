@@ -7,7 +7,7 @@ const discordId = "900000000000000001";
 const employee = { discordId, name: "Ana Prueba", password: "test-only" };
 
 // Every URL is fulfilled locally, including unrecognised pages. No real session or OTC requests.
-function fixture(initialRole, company = "EMS-LANARANJARP") {
+function fixture(initialRole, company = "EMS-LANARANJARP", behavior = "normal") {
   const calls = [];
   const table = "<tr><th></th><th>Username</th><th>Digit ID</th><th>Full Name</th><th>Department</th><th>Role</th></tr>";
   const pages = {
@@ -31,8 +31,46 @@ function fixture(initialRole, company = "EMS-LANARANJARP") {
         const role = sessionStorage.role || "${initialRole || ""}";
         if(role) {
           const tr = (role==='Inactive' ? tblEmployeeArchives : tblEmployees).insertRow();
+          window.acEmployees = [{UserId: 23, UserName: "${discordId}"}];
+          tr.setAttribute("index", "0");
           tr.innerHTML = '<td><input type="checkbox" name="checkedUser"></td><td>${discordId}</td><td></td><td>Ana Prueba</td><td>${department}</td><td>'+role+'</td>';
         } else tblEmployeeArchives.textContent="There is no inactive user in selected department.";
+      </script>`,
+    "/t1/mListview.html": `<input id="txtStart"><input id="txtEnd">
+      <table id="tblUsers"><tr userid="23" sname="Ana Prueba" onclick="selectEmployee()"><td>Ana Prueba</td></tr></table>
+      <div id="divLocations"><button id="mListView_btnAddTime">Add</button></div>
+      <div id="dialogEditTimeCards" hidden>
+        <span id="dialogTcTitle">Modify Working Entry</span>
+        <input id="txtWorkStartDate" value="22/12/2025"><input type="checkbox" id="cbxEditWorking">
+        <input id="txtWorkInTime" value="17:56"><input id="txtWorkOutTime" value="20:46">
+        <textarea id="txtNote">Nota previa</textarea><button id="btnCreate" onclick="save()">Save</button>
+      </div>
+      <script>
+      function selectEmployee() {
+        window.employeeId=23;
+        divLocations.innerHTML="loading ...";
+        setTimeout(() => {
+          if(!['21/12/2025','22/12/2025'].includes(txtStart.value) || txtEnd.value!=='22/12/2025') return;
+          const original={ UserId:23, TimeCardId:42, EntryType:0, InDateTime:'2025-12-22 17:56:00',
+            OutDateTime:'2025-12-22 '+(sessionStorage.out || '20:46')+':00', ManagerComment:'Nota previa' };
+          window.aLocations=[{...original, UserId:24}, {...original, EntryType:1}, {...original, OutDateTime:'0000-00-00 00:00:00'}, original];
+          if ('${behavior}'==='duplicate') aLocations.push({...original,TimeCardId:55});
+          divLocations.innerHTML='<button id="mListView_btnAddTime">Add</button><table><tr index="3"><td><a href="#" action="edit" onclick="modify()">edit</a></td></tr></table>';
+        }, 20);
+      }
+      function modify(){
+        window.action='edit';
+        window.acOldTimeFile=[{...aLocations[3]}];
+        if ('${behavior}'==='wrong') acOldTimeFile[0].UserId=24;
+        dialogEditTimeCards.hidden=false;
+      }
+      function save(){
+        console.log('fixture-save');
+        if ('${behavior}'!=='unchanged' && txtNote.value==='Nota previa' && txtWorkInTime.value==='17:56')
+          sessionStorage.out=txtWorkOutTime.value;
+        dialogEditTimeCards.hidden=true;
+        selectEmployee();
+      }
       </script>`,
     "/t1/mEditUsers.html": `<div id="lblLegend">Add User</div><input id="txtName"><input id="txtUserName"><input id="txtPassword">
       <select id="cmbTimeZoneRule"><option>Use company setting</option></select>
@@ -42,7 +80,8 @@ function fixture(initialRole, company = "EMS-LANARANJARP") {
         && cmbRole.value==='0' && cmbDepartments.value==='${department}'){sessionStorage.role='Employee';location='/t1/mUsers.html'}">Add</button>`
   };
   const admin = createAdminWeb(account, async page => {
-    page.setDefaultTimeout(2500);
+    page.setDefaultTimeout(5000);
+    page.on("console", msg => { if (msg.text() === "fixture-save") calls.push("save"); });
     await page.route("**/*", route => {
       const path = new URL(route.request().url()).pathname;
       calls.push(path);
@@ -75,4 +114,26 @@ test("T1 bloquea otra empresa antes de entrar en Users y no arranca sin credenci
   const { admin, calls } = fixture(null, "OTRA");
   await assert.rejects(admin.create(employee), /no confirmó/);
   assert.deepEqual(calls, ["/app.html", "/t1/index.html"]);
+});
+
+const request = { userId: discordId, uid: "23", cardId: "42", minutes: 30,
+  start: Date.parse("2025-12-22T16:56:00Z"), end: Date.parse("2025-12-22T19:46:00Z") };
+test("List View lee solo el turno propio cerrado, cambia la salida y vuelve a comprobarla", async () => {
+  const { admin, calls } = fixture("Employee");
+  const cards = await admin.listCards(discordId, "23", "2025-12-21", "2025-12-22");
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].start, request.start);
+  assert.equal(cards[0].end, request.end);
+  assert.equal(cards[0].cardId, request.cardId);
+  assert.deepEqual(await admin.deduct(request), { cardId: "42", end: request.end - 1800000 });
+  assert.equal(calls.filter(v => v === "save").length, 1);
+  assert.equal(calls.filter(v => v === "/t1/mListview.html").length, 3);
+});
+test("List View rechaza UID, salida, registro o diálogo distintos y no repite un guardado incierto", async () => {
+  for (const [mode, patch = {}] of [["normal", {uid:"24"}], ["normal", {end:request.end-60000}],
+    ["duplicate"], ["wrong"], ["unchanged"]]) {
+    const { admin, calls } = fixture("Employee", undefined, mode);
+    await assert.rejects(admin.deduct({ ...request, ...patch }));
+    assert.equal(calls.filter(v => v === "save").length, mode === "unchanged" ? 1 : 0);
+  }
 });
