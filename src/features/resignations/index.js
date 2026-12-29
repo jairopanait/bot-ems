@@ -78,6 +78,9 @@ function register(client, rootConfig) {
     });
     await member.setNickname(null, `Renuncia gestionada por ${session.executorTag}`);
     await publishTemplate(session, member);
+    if (!member.user.bot && previousRoles.some(role => role.id === "1129103467294769214")) client.emit("emsDeparture", {
+      guildId: guild.id, discordId: member.id, source: "renuncia", eventId: session.commandMessage.id
+    });
   }
 
   client.on(Events.MessageCreate, async (message) => {

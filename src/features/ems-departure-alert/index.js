@@ -19,6 +19,10 @@ function register(client, config) {
   client.on(Events.GuildMemberRemove, async (member) => {
     if (member.guild.id !== config.guildId || !member.roles.cache.has(WATCHED_ROLE_ID)) return;
 
+    // Discord no indica si fue abandono voluntario, expulsión o veto.
+    if (!member.user.bot) client.emit("emsDeparture", {
+      guildId: member.guild.id, discordId: member.id, source: "discord", eventId: member.joinedTimestamp
+    });
     try {
       const channel = await client.channels.fetch(CHANNEL_ID).catch(() => null);
       if (!channel?.isTextBased() || channel.guildId !== config.guildId) {

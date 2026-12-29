@@ -17,6 +17,17 @@ module.exports = Object.freeze({
   token: required("DISCORD_TOKEN"),
   clientId: required("DISCORD_CLIENT_ID"),
   guildId,
+  emsSheets: {
+    id: value("EMS_SPREADSHEET_ID", ""),
+    account: process.env.GOOGLE_SERVICE_ACCOUNT_JSON || process.env.GOOGLE_CREDENTIALS_JSON,
+    email: value("GOOGLE_SERVICE_ACCOUNT_EMAIL", value("GOOGLE_CLIENT_EMAIL", "")),
+    key: process.env.GOOGLE_PRIVATE_KEY
+  },
+  otcAdmin: {
+    username: value("OTC_ADMIN_USERNAME", ""),
+    password: process.env.OTC_ADMIN_PASSWORD
+  },
+  otcDeveloperToken: value("OTC_DEVELOPER_TOKEN", ""),
   dataDir: value("RAILWAY_VOLUME_MOUNT_PATH", value("DATA_DIR", "./data")),
   timezone: value("TIMEZONE", "Europe/Madrid"),
   birthdays: {

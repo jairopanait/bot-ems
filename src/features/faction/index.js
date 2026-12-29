@@ -69,11 +69,15 @@ function register(client, rootConfig) {
     const me = message.guild.members.me ?? await message.guild.members.fetchMe();
     const required = [PermissionFlagsBits.ManageRoles, PermissionFlagsBits.ManageNicknames, PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages];
     if (!me.permissions.has(required)) throw new Error("Al bot le faltan permisos para gestionar roles, apodos o mensajes.");
+    const wasEms = member.roles.cache.has("1129103467294769214");
     await member.roles.set([...new Set([...config.preservedRoleIds, ...config.rolesToAdd, ...additionalRoleIds])], `Salida solicitada en ${message.id}`);
     await member.setNickname(null, `Salida solicitada en ${message.id}`);
     const channel = await message.guild.channels.fetch(config.outputChannelId);
     if (!channel?.isTextBased()) throw new Error("El canal de salida no existe o no permite mensajes.");
     await channel.send({ content: template(member, message.createdAt, reason, blacklisted), allowedMentions: { parse: [] } });
+    if (wasEms && !member.user.bot && !message.author.bot) client.emit("emsDeparture", {
+      guildId: message.guild.id, discordId: member.id, source: "expulsion", eventId: message.id
+    });
   }
 
   async function completeExpulsion(session) {

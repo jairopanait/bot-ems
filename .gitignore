@@ -5,3 +5,6 @@ data/
 *.pid
 
 **/otc-private/
+*service-account*.json
+*service_account*.json
+*.pem

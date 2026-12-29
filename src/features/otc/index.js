@@ -7,14 +7,19 @@ const { elapsedMilliseconds, formatDuration } = require("./time");
 const { createJsonStore } = require("../../storage");
 const { createOtcClient, OtcError, OtcAuthError, COMPANY_NAME } = require("./client");
 
+const { createDeductions, prefix: deductionPrefix } = require("./deductions");
+const { createWeeklyCards } = require("./weekly-cards");
+const { createSheetSync } = require("./sheets");
+const { createAdminWeb } = require("./admin-web");
+const { registerOnboarding, serializeAccounts } = require("./onboarding");
+const ADMIN_ROLE_ID = "1135516317097660538";
+const { registerDepartures } = require("./departures");
 const { createCredentialStore } = require("./credentials");
 
 const PANEL_CHANNEL_ID = "1568448649833480360";
-const BUTTON_ACTIONS = { "otc:in": "in", "otc:out": "out", "otc:subtract": "subtract" };
+const BUTTON_ACTIONS = { "otc:in": "in", "otc:out": "out" };
 const MODAL_PREFIX = "otc:password:";
 const CONFIRM_OUT_PREFIX = "otc:confirm-out:";
-const SUBTRACT_MODAL_PREFIX = "otc:subtract:";
-const HOURS_DEDUCTION_CHANNEL_ID = "1129103832346017842";
 const ACTIVITY_CHECK_PREFIX = "otc:activity:";
 const ACTIVITY_INTERVAL_MS = 60 * 60 * 1000;
 const ACTIVITY_GRACE_MS = 5 * 60 * 1000;
@@ -46,6 +51,28 @@ function exitReceipt(result) {
 }
 
 function register(client, config, { otc = createOtcClient(), now = Date.now, credentials = createCredentialStore(config.dataDir, config.guildId) } = {}) {
+  const admin = serializeAccounts(createAdminWeb(config.otcAdmin));
+  const sheets = createSheetSync(config, { now });
+  sheets?.start();
+  registerOnboarding(client, config, { admin, otc, sheets });
+  registerDepartures(client, config, {
+    admin, sheets, onArchived(id) {
+      removeActivityCheck(id);
+      credentials.remove(id);
+    }
+  });
+  const weekly = createWeeklyCards(config, now);
+  const deductions = createDeductions({
+    client, config, credentials, otc, weekly, now, roleId: ADMIN_ROLE_ID, channelId: PANEL_CHANNEL_ID
+  });
+
+  async function clock(args) {
+    const result = await otc.clock(args);
+    // A failed preview must never make an accepted punch appear unsuccessful.
+    try { weekly.remember(args.discordId, result); }
+    catch { console.error("No se pudo conservar el recibo semanal de OTC."); }
+    return result;
+  }
   const store = createJsonStore(config.dataDir, "otc-panel.json", { panelMessageId: null });
   const activityStore = createJsonStore(config.dataDir, "otc-activity-checks.json", { active: {} });
   const sessions = new Map();
@@ -128,7 +155,7 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
       await deleteActivityMessage(record);
       return removeActivityCheck(userId);
     }
-    await otc.clock({ discordId: userId, credential, action: "out" });
+    await clock({ discordId: userId, credential, action: "out" });
     await deleteActivityMessage(record);
     removeActivityCheck(userId);
     await disconnectFromVoice(userId);
@@ -238,7 +265,7 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
   });
   client.on(Events.MessageCreate, async (message) => {
     if (message.author.bot || !message.inGuild() || message.guildId !== config.guildId || message.content.trim().toLowerCase() !== "!fichajes") return;
-    if (!message.member?.roles.cache.has("1135516317097660538")) return;
+    if (!message.member?.roles.cache.has(ADMIN_ROLE_ID)) return;
     await message.delete().catch(() => {});
     try {
       await listOpenShifts(message);
@@ -246,7 +273,8 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
       await message.channel.send({ content: "No se pudieron consultar los fichajes OTC en este momento.", allowedMentions: { parse: [] } }).catch(() => {});
     }
   });
-  async function listOpenShifts(message) {
+  async function loadShifts() {
+    let failed = 0;
     const storedUserIds = typeof credentials.listUserIds === "function" ? credentials.listUserIds() : [];
     const results = await Promise.all(storedUserIds.map(async (userId) => {
       try {
@@ -255,11 +283,18 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
         const nameIc = shift.user.FullName || [shift.user.FirstName, shift.user.LastName].filter(Boolean).join(" ") || shift.user.Name || shift.user.UserName || userId;
         return { userId, nameIc, startedAt: timeFromOtc(shift.state.sInDateTime) };
       } catch {
+        failed++;
         return null;
       }
     }));
     const active = results.filter(Boolean).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    return { active, failed };
+  }
+
+  async function listOpenShifts(message) {
+    const { active, failed } = await loadShifts();
     const lines = active.slice(0, 25).map((entry) => `• <@${entry.userId}> — **${entry.nameIc}** · desde **${entry.startedAt}**`);
+    if (failed) lines.push(`⚠️ Cuentas que no se pudieron consultar: ${failed}.`);
     const embed = new EmbedBuilder()
       .setColor(0x7b1113)
       .setTitle("🕒 Fichajes OTC abiertos")
@@ -267,61 +302,6 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
       .setFooter({ text: active.length > 25 ? `Mostrando 25 de ${active.length} fichajes · Doctor Salidorro EMS - LaNaranjaRP🍊` : "Doctor Salidorro EMS - LaNaranjaRP🍊" })
       .setTimestamp();
     await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
-  }
-
-  async function openHoursDeductionForm(interaction) {
-    for (const [key, session] of sessions) if (now() >= session.expiresAt) sessions.delete(key);
-    const token = randomUUID();
-    const modal = new ModalBuilder().setCustomId(`${SUBTRACT_MODAL_PREFIX}${token}`)
-      .setTitle("Solicitar resta de horas")
-      .addComponents(
-        new ActionRowBuilder().addComponents(
-          new TextInputBuilder().setCustomId("hours").setLabel("Horas a restar")
-            .setPlaceholder("Ejemplo: 1").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(3)
-        ),
-        new ActionRowBuilder().addComponents(
-          new TextInputBuilder().setCustomId("minutes").setLabel("Minutos a restar")
-            .setPlaceholder("Ejemplo: 30").setStyle(TextInputStyle.Short).setRequired(true).setMaxLength(2)
-        ),
-        new ActionRowBuilder().addComponents(
-          new TextInputBuilder().setCustomId("reason").setLabel("Razón")
-            .setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000)
-        )
-      );
-    sessions.set(token, { userId: interaction.user.id, kind: "subtract", expiresAt: now() + 300000 });
-    try { await interaction.showModal(modal); }
-    catch (error) { sessions.delete(token); throw error; }
-  }
-
-  async function submitHoursDeduction(interaction, session) {
-    await interaction.deferReply({ ephemeral: true });
-    const credential = credentials.get(interaction.user.id);
-    if (!credential) throw new OtcAuthError("Primero vincula tu cuenta OTC usando ENTRADA o SALIDA.");
-    const authenticated = await otc.authenticate({ discordId: interaction.user.id, credential });
-    const user = authenticated.user;
-    const nameIc = user.FullName || [user.FirstName, user.LastName].filter(Boolean).join(" ") || user.Name || user.UserName || interaction.user.username;
-    const output = await client.channels.fetch(HOURS_DEDUCTION_CHANNEL_ID).catch(() => null);
-    if (!output?.isTextBased() || output.guildId !== config.guildId) throw new OtcError("No se encontró el canal de solicitudes de resta de horas.");
-    const hours = interaction.fields.getTextInputValue("hours").trim();
-    const minutes = interaction.fields.getTextInputValue("minutes").trim();
-    if (!/^\d{1,3}$/.test(hours) || !/^\d{1,2}$/.test(minutes) || Number(minutes) > 59 || (Number(hours) === 0 && Number(minutes) === 0)) {
-      throw new OtcError("Indica horas y minutos válidos. Los minutos deben estar entre 0 y 59.");
-    }
-    const time = `${Number(hours)} hora(s) y ${Number(minutes)} minuto(s)`;
-    const reason = interaction.fields.getTextInputValue("reason").trim();
-    const embed = new EmbedBuilder()
-      .setColor(0xe67e22)
-      .setTitle("⏳ Solicitud de resta de horas")
-      .addFields(
-        { name: "👤 Nombre IC", value: nameIc },
-        { name: "🆔 Discord ID", value: `\`${interaction.user.id}\`` },
-        { name: "⏱️ Tiempo", value: time },
-        { name: "📝 Razón", value: reason }
-      )
-      .setFooter({ text: "Doctor Salidorro EMS - LaNaranjaRP🍊" })
-      .setTimestamp();
-    await output.send({ embeds: [embed], allowedMentions: { parse: [] } });
-    await interaction.editReply("✅ Tu solicitud de resta de horas ha sido enviada.");
   }
 
   async function openPasswordForm(interaction, action) {
@@ -375,7 +355,7 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
         }
       }
       lastAttempt.set(userId, { action, at: now() });
-      const result = await otc.clock({ discordId: userId, credential, action });
+      const result = await clock({ discordId: userId, credential, action });
       if (result.action === "in") startActivityCheck(userId, result.startedAt);
       else removeActivityCheck(userId);
       const payload = result.action === "out"
@@ -393,27 +373,19 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
   }
 
   client.on(Events.InteractionCreate, async (interaction) => {
+    if (interaction.customId === "otc:subtract" || interaction.customId?.startsWith(deductionPrefix)) {
+      return deductions.handle(interaction);
+    }
     const action = interaction.isButton() ? BUTTON_ACTIONS[interaction.customId] : null;
     const renewal = interaction.isButton() && /^otc:renew:(in|out)$/.test(interaction.customId);
     const shortShiftConfirmation = interaction.isButton() && interaction.customId.startsWith(CONFIRM_OUT_PREFIX);
     const activityCheck = interaction.isButton() && interaction.customId.startsWith(ACTIVITY_CHECK_PREFIX);
     const isModal = interaction.isModalSubmit() && interaction.customId.startsWith(MODAL_PREFIX);
-    const isSubtractModal = interaction.isModalSubmit() && interaction.customId.startsWith(SUBTRACT_MODAL_PREFIX);
-    if (!action && !renewal && !shortShiftConfirmation && !activityCheck && !isModal && !isSubtractModal) return;
+    if (!action && !renewal && !shortShiftConfirmation && !activityCheck && !isModal) return;
     if (!interaction.inGuild() || interaction.guildId !== config.guildId || interaction.channelId !== PANEL_CHANNEL_ID) return;
     try {
       if (activityCheck) return await confirmActivityCheck(interaction);
       if (renewal) return await openPasswordForm(interaction, interaction.customId.split(":")[2]);
-      if (action === "subtract") return await openHoursDeductionForm(interaction);
-      if (isSubtractModal) {
-        const token = interaction.customId.slice(SUBTRACT_MODAL_PREFIX.length);
-        const session = sessions.get(token);
-        if (!session || session.kind !== "subtract" || session.userId !== interaction.user.id || now() >= session.expiresAt) {
-          return await interaction.reply({ content: "El formulario ha caducado. Pulsa RESTAR HORAS de nuevo.", ephemeral: true });
-        }
-        sessions.delete(token);
-        return await submitHoursDeduction(interaction, session);
-      }
       if (shortShiftConfirmation) {
         const token = interaction.customId.slice(CONFIRM_OUT_PREFIX.length);
         const session = sessions.get(token);

@@ -96,4 +96,4 @@ function createOtcClient({ fetchImpl = globalThis.fetch } = {}) {
   return { clock, authenticate, getCurrentShift };
 }
 
-module.exports = { createOtcClient, OtcError, OtcAuthError, COMPANY_NAME };
+module.exports = { createOtcClient, OtcError, OtcAuthError, COMPANY_NAME, COMPANY_ID };

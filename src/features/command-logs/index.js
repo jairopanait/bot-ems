@@ -92,4 +92,4 @@ function register(client, config) {
   });
 }
 
-module.exports = { name: "logs de comandos", commands: [], register, sendCommandLog };
+module.exports = { name: "logs de comandos", commands: [], register, sendCommandLog, LOG_CHANNEL_ID };

@@ -5,3 +5,6 @@ data
 *.log
 
 **/otc-private/
+*service-account*.json
+*service_account*.json
+*.pem

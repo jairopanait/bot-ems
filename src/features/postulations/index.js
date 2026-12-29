@@ -50,7 +50,8 @@ function register(client, rootConfig) {
   async function publishInstructionTemplate(nameIc, member) {
     const channel = await client.channels.fetch(config.instructionTemplateChannelId).catch(() => null);
     if (!channel?.isTextBased()) throw new UserFacingError(`${EMS} **No encuentro el canal de plantillas de instrucción configurado.**`);
-    await channel.send({
+    if (channel.guildId !== rootConfig.guildId) throw new UserFacingError("Servidor de altas incorrecto.");
+    return channel.send({
       content: `Nombre Ic: ${nameIc}\nDiscord Id: ${member.id}`,
       allowedMentions: { parse: [] }
     });
@@ -90,7 +91,7 @@ function register(client, rootConfig) {
   }
 
   client.on(Events.MessageCreate, async (message) => {
-    if (!message.inGuild() || message.author.bot) return;
+    if (!message.inGuild() || message.guildId !== rootConfig.guildId || message.author.bot) return;
     const match = message.content.trim().match(/^!(aceptar|rechazar|instruccion)\s+<@!?(\d{17,20})>\s*$/i);
     if (!match) return;
     let response;
@@ -210,16 +211,22 @@ function register(client, rootConfig) {
         await response.edit({ content: `<@${targetMember.id}> La plantilla está abierta. Complétala antes de que caduque.`, components: [], allowedMentions: { users: [targetMember.id] } }).catch(() => {});
         response = null;
         try {
-          instructionModal = await opener.awaitModalSubmit({ time: 300000, filter: onlyTarget });
+          instructionModal = await opener.awaitModalSubmit({ time: 300000, filter: i => i.customId === modal.toJSON().custom_id && onlyTarget(i) });
         } catch (error) {
           if (error.code !== "InteractionCollectorError") throw error;
           return;
         }
         const nameIc = instructionModal.fields.getTextInputValue("name-ic").trim();
         await instructionModal.deferReply({ ephemeral: true });
-        await publishInstructionTemplate(nameIc, targetMember);
+        if (!/^[\p{L}\p{M}\d .’'/-]{1,27}$/u.test(nameIc) || !/\p{L}/u.test(nameIc)) {
+          await instructionModal.editReply("Nombre IC no válido. Repite la instrucción con un nombre sin menciones ni etiquetas.");
+          return;
+        }
+        const template = await publishInstructionTemplate(nameIc, targetMember);
         await targetMember.setNickname(`[🩸] ${nameIc}`, `Instrucción aprobada por ${message.author.tag}`);
         await handle(context);
+        // Only a completed instruction can trigger an account, never an arbitrary channel message.
+        client.emit("emsInstructionApproved", { template, discordId: targetMember.id, executorId: message.author.id });
         await instructionModal.editReply(`${HEART} **Plantilla registrada e instrucción aprobada correctamente.**`);
         return;
       }
