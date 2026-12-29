@@ -76,16 +76,35 @@ function register(client, rootConfig) {
     if (!before.roles.cache.has(config.roleId)) return checkVoice(after);
   });
 
-  async function reconcile(guild) {
+  async function reconcile(guild, attempt = 0) {
     if (!guild?.available || guild.id !== rootConfig.guildId) return;
-    const members = await guild.members.fetch();
+    let members;
+    try {
+      members = await guild.members.fetch();
+    } catch (error) {
+      const seconds = error.data?.retry_after;
+      if (error.name !== "GatewayRateLimitError" || !Number.isFinite(seconds) ||
+          seconds < 0 || attempt >= 2) throw error;
+      const delay = Math.ceil(seconds * 1000) + 1000;
+      console.log(`Discord ha limitado la consulta de H-50. Se reintentará en ${delay} ms.`);
+      await new Promise(resolve => setTimeout(resolve, delay));
+      return reconcile(guild, attempt + 1);
+    }
     for (const member of members.values()) {
       if (member.roles.cache.has(config.roleId)) await checkVoice(member);
     }
+    console.log("Revisión inicial de H-50 completada.");
   }
 
+  let pendingReview;
   function onAvailable(guild) {
-    return reconcile(guild).catch((error) => console.error("Error al revisar H-50:", error));
+    if (!guild?.available || guild.id !== rootConfig.guildId) return;
+    if (!pendingReview) {
+      pendingReview = reconcile(guild)
+        .catch((error) => console.error("Error al revisar H-50:", error))
+        .finally(() => { pendingReview = null; });
+    }
+    return pendingReview;
   }
 
   client.on(Events.GuildAvailable, onAvailable);
