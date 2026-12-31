@@ -9,6 +9,7 @@ const { createOtcClient, OtcError, OtcAuthError, COMPANY_NAME } = require("./cli
 
 const { createDeductions, prefix: deductionPrefix } = require("./deductions");
 const { createWeeklyCards } = require("./weekly-cards");
+const { weeklyInactivity } = require("./weekly-inactivity");
 const { weeklyLog } = require("./weekly-log");
 const { createSheetSync } = require("./sheets");
 const { createAdminWeb } = require("./admin-web");
@@ -53,7 +54,8 @@ function exitReceipt(result) {
 
 function register(client, config, { otc = createOtcClient(), now = Date.now, credentials = createCredentialStore(config.dataDir, config.guildId) } = {}) {
   const admin = serializeAccounts(createAdminWeb(config.otcAdmin));
-  const sheets = createSheetSync(config, { now, admin, sendReport: weeklyLog(client,config) });
+  const sheets = createSheetSync(config, { now, admin, sendReport: weeklyLog(client,config),
+    readInactivity: weeklyInactivity(client,config) });
   sheets?.start();
   registerOnboarding(client, config, { admin, otc, sheets });
   registerDepartures(client, config, {

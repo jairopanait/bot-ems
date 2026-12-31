@@ -61,6 +61,14 @@ function googleApi(config, fetchImpl = globalThis.fetch) {
         return { ...properties, rows, raw };
       });
     },
+    async reviews({title,idColumn,noteColumn}) {
+      // Use the sheet's actual streak, including previous months and manual edits.
+      const query = new URLSearchParams();
+      for (const c of [idColumn,noteColumn]) query.append("ranges", "'" + title + "'!" + c + "98:" + c + "187");
+      const {valueRanges:[ids,notes]} = await request(base + "/values:batchGet?" + query);
+      return new Set((ids.values || []).flatMap(([id],i)=>
+        notes.values?.[i]?.[0]?.startsWith("Expulsión") ? [id] : []));
+    },
     write: requests => request(base + ":batchUpdate", { requests })
   };
 }
@@ -141,7 +149,7 @@ function plan(sheets, { discordId, name, password, day, type }) {
 
 // The latest pending intent per employee survives outages and restarts. A retry
 // re-reads Sheets and never repeats the OTC operation or the Discord DM.
-function createSheetSync(config, { api, admin, sendReport, now = Date.now, interval = 60000 } = {}) {
+function createSheetSync(config, { api, admin, readInactivity, sendReport, now = Date.now, interval = 60000 } = {}) {
   const options = config.emsSheets;
   if (!options?.id) return null;
   const store = createSyncStore(config.dataDir, config.guildId, options.id);
@@ -203,8 +211,21 @@ function createSheetSync(config, { api, admin, sendReport, now = Date.now, inter
         stage = "lectura de la hoja";
         api ||= googleApi(options);
         const sheets = await api.read();
+        let inactive, retryRoles = false;
+        if (readInactivity) {
+          const rows = sheets.find(s=>s.title===master).rows;
+          const ids = numbers.map(i=>rows[i]).filter(r=>r && !r[4] && /^\d{17,20}$/.test(r[2])).map(r=>r[2]);
+          try {
+            inactive = ids.length ? await readInactivity(ids, now()) : new Set();
+            console.log("Horas EMS: " + inactive.size + " con rol de inactividad total vigente.");
+          } catch {
+            retryRoles = true;
+            console.warn("Horas EMS: no se pudo consultar la inactividad. Se reintentará en 5 minutos.");
+          }
+        }
+        if (dayNumber(now()) !== dayNumber(Date.parse(range.to + "T12:00Z"))) return false;
         stage = "cálculo";
-        const { requests: input, stats, report, closedWeek, gaps } = hoursPlan(sheets, snapshot, range.since, now());
+        const { requests: input, stats, report, summary, closedWeek, gaps } = hoursPlan(sheets, snapshot, range.since, now(), inactive);
         const requests = ordered(sheets,input);
         stage = "escritura";
         if (requests.length) await api.write(requests);
@@ -219,12 +240,17 @@ function createSheetSync(config, { api, admin, sendReport, now = Date.now, inter
         console.log("Horas EMS: " + stats.matched + " fichas mensuales, " + stats.cells +
           " horas semanales actualizadas, " + stats.manual + " celdas manuales, " +
           stats.missing + " sin vincular. Cambios: " + requests.length + ".");
-        return {stats,closedWeek,report};
+        if (summary && report.length && sendReport && api.reviews) {
+          stage = "avisos del resumen";
+          const reviews = await api.reviews(summary);
+          for (const entry of report) entry.review = reviews.has(entry.id);
+        }
+        return {stats,closedWeek,report,retryRoles};
       });
       if (!output) return false;
       stage = "informe semanal";
       if (output.report.length && sendReport) await sendReport(output.closedWeek, output.report);
-      return output.stats;
+      return output.retryRoles ? false : output.stats;
     } catch (error) {
       const code = /^(usuarios|listado|identidades|mes-lleno|calendario|google-\d{3}|plantilla|privacidad)$/.test(error?.message)
         ? error.message : stage;

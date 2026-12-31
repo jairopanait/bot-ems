@@ -169,15 +169,15 @@ test("Informe solo en el canal de logs, sin reenvíos al reiniciar, actualiza el
   const list=Array.from({length:56},(_,i)=>({id:String(i),name:"EMS "+i,days:2,minutes:1300-i,open:i===0}));
   await start()(46384,list);
   await start()(46384,list);
-  assert.equal(posted.length,4);
-  assert.ok(posted.every(p=>p.content.length<2000));
-  assert.match(posted[0].content,/28.12.2026 al 03.01.2027/);
-  assert.match(posted[0].content,/Top 1 · Abierto/);
+  assert.equal(posted.length,1);
+  assert.ok(posted.every(p=>p.embeds[0].description.length<=4096));
+  assert.match(posted[0].embeds[0].title,/28.12.2026 → 03.01.2027/);
+  assert.match(posted[0].embeds[0].description,/Top 1 · Turno abierto/);
   assert.equal(edited.length,0);
   list[0].open=false;
   await start()(46384,list);
   assert.equal(edited.length,1);
-  assert.equal(posted.length,4);
+  assert.equal(posted.length,1);
 });
 
 test("Si un turno vuelve a abrirse quita el cálculo provisional y distingue cuentas sin vincular",()=>{
@@ -188,4 +188,73 @@ test("Si un turno vuelve a abrirse quita el cálculo provisional y distingue cue
   assert.deepEqual(revised.gaps,["7 (sin usuario OTC)"]);
   const clear=revised.requests.find(v=>v.updateCells.start.columnIndex===7);
   assert.deepEqual(clear.updateCells.rows[0].values,[{}]);
+});
+
+test("El resumen separa a quienes no ficharon, cuenta entradas de cero minutos y ordena sin valorar",()=>{
+  const {pages}=require("../src/features/otc/weekly-log");
+  const list=[
+    {name:"B",id:"1",minutes:0,days:1,records:1},
+    {name:"C",id:"2",minutes:1200,days:2,records:4,inactivity:"total"},
+    {name:"Ana",id:"3",minutes:0,days:0,records:0,review:true},
+    {name:"D",id:"4",missing:true}
+  ];
+  const [page]=pages(46384,list);
+  assert.match(page.description,/Han fichado esta semana \(2\).*\*\*C\*\*.*Top 1.*Inactividad total.*\*\*B\*\*.*0h 00m.*1d.*No han fichado \(1\).*Ana.*Expulsión.*Pendientes.*D/s);
+  assert.doesNotMatch(page.description,/[✅❌]/);
+  assert.match(page.footer.text,/20h 00m .*5 registros/);
+  const large=pages(46384,Array.from({length:90},(_,i)=>({...list[1],id:String(i),name:"*".repeat(60)})));
+  assert.ok(large.length>1 && large.every(p=>p.description.length<=4096));
+});
+
+test("El rol total marca la semana vigente incluso con horas y conserva tanto el histórico como las notas",()=>{
+  const book=fixture();
+  book[1].rows[6][9]="Aviso 1";
+  const active = new Set([id,other]);
+  apply(book,hoursPlan(book,base,46384,now,active).requests);
+  assert.equal(book[1].rows[7][9],"Inact. total");
+  assert.match(book[1].rows[7][7],/^=\(150\+/);
+  assert.equal(book[1].rows[7][6],undefined);
+  assert.equal(book[1].rows[6][9],"Aviso 1");
+  const later=hoursPlan(book,base,46384,Date.parse("2027-01-11T00:01Z"));
+  assert.equal(later.report.find(p=>p.id===id).inactivity,"total");
+  assert.deepEqual(later.summary,{title:"Enero 27",idColumn:"X",noteColumn:"J"});
+  apply(book,later.requests);
+  assert.equal(book[1].rows[7][12],undefined);
+});
+
+test("Rol de Discord por ID, sin arrastrar al lunes una inactividad terminada el domingo",async t=>{
+  const {weeklyInactivity}=require("../src/features/otc/weekly-inactivity");
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),"ems-role-"));
+  t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}));
+  const role="1129103330900181123";
+  const config={dataDir,guildId:"g",inactivity:{totalRoleId:role}};
+  const roles={cache:new Set([role])};
+  const guild={roles,members:{fetch:async ({user})=>new Map(user.map(k=>[k,{roles}]))}};
+  const read=weeklyInactivity({guilds:{cache:new Map([["g",guild]])}},config);
+  fs.writeFileSync(path.join(dataDir,"inactivities.json"),JSON.stringify({entries:{e:{userId:other,type:"total",endDate:"2027-01-03"}}}));
+  assert.deepEqual(await read([id,other],Date.parse("2027-01-03T23:01Z")),new Set([id]));
+});
+
+test("Al cierre lee la revisión del resumen por ID después de escribir y el rol actual no se aplica hacia atrás",async t=>{
+  const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),"ems-review-"));
+  t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}));
+  const config={dataDir,guildId:"g",emsSheets:{id:"doc"}};
+  const book=fixture();
+  const api={
+    read:async()=>book,write:async requests=>apply(book,requests),
+    reviews:async summary=>{
+      assert.deepEqual(summary,{title:"Enero 27",idColumn:"X",noteColumn:"G"});
+      assert.match(book[1].rows[6][4],/^=\(0\+/);
+      return new Set([other]);
+    }
+  };
+  let report;
+  const sync=createSheetSync(config,{api,admin:{hours:async()=>base},now:()=>now,
+    readInactivity:async ids=>{assert.deepEqual(ids,[id,other]);return new Set([id]);},
+    sendReport:async(week,list)=>{assert.equal(week,46384);report=list;}
+  });
+  assert.ok(await sync.refreshHours());
+  assert.equal(book[1].rows[7][9],"Inact. total");
+  assert.equal(report.find(p=>p.id===id).inactivity,undefined);
+  assert.deepEqual(report.filter(p=>p.review).map(p=>p.id),[other]);
 });

@@ -70,7 +70,7 @@ function groupShifts({ users, shifts }, now) {
   return byUser;
 }
 
-function hoursPlan(sheets, data, since, now) {
+function hoursPlan(sheets, data, since, now, inactive = new Set()) {
   const master = sheets.find(s => s.title === "Personal Totales");
   const people = new Map(), duplicate = new Set();
   if (master?.rows[5]?.[2] !== "Discord ID" || master.rows[5][4] !== "Baja") throw new Error("plantilla");
@@ -84,6 +84,7 @@ function hoursPlan(sheets, data, since, now) {
   const today = serial(stamp(now).slice(0,10));
   const requests = [], report = [];
   const closedWeek = serial(monday(now)) - 7;
+  let summary;
   let matched = 0, missing = 0, cells = 0, manual = 0, months = 0;
   const tracked = [...people].filter(([id]) => !duplicate.has(id) && byUser.has(id));
   if (!tracked.length) throw new Error("identidades");
@@ -100,6 +101,11 @@ function hoursPlan(sheets, data, since, now) {
         weeks.some((d,i) => (d-first)%7 || (i && d-weeks[i-1] !== 7))) throw new Error("plantilla");
     if (weeks[0] > today || weeks.at(-1)+6 < since) continue;
     months++;
+    const closedIndex = weeks.indexOf(closedWeek);
+    if (closedIndex >= 0) summary = {
+      title:sheet.title, idColumn:weeks.length === 5 ? "X" : "U",
+      noteColumn:String.fromCharCode(71+closedIndex*3)
+    };
     const rows = new Map(), free = [];
     for (let row=6; row<=95; row++) {
       const r = sheet.rows[row] || [];
@@ -129,11 +135,19 @@ function hoursPlan(sheets, data, since, now) {
         if (day < since || day > today || day + 6 < person.start) continue;
         const col = 4 + 3*i;
         const from = midnight(Math.max(day, person.start)), to = midnight(day+7);
-        let ms = 0, open = false;
+        // Once observed, keep the exemption for this week only. Never
+        // apply today's role retroactively or overwrite a manager's note.
+        if (day === closedWeek+7 && inactive.has(id) && empty(r[col+2])) {
+          put(row,col+2,{stringValue:"Inact. total"});
+        }
+        let ms = 0, open = false, records = 0;
         const days = new Set();
         for (const { begin, finish } of byUser.get(id)) {
           if (begin >= to) continue;
-          if (begin >= from) days.add(stamp(begin).slice(0,10));
+          if (begin >= from) {
+            days.add(stamp(begin).slice(0,10));
+            records++;
+          }
           if (finish === null) { if (begin >= from || today < day+7) open = true; continue; }
           ms += Math.max(0, Math.min(to, finish) - Math.max(begin, from));
         }
@@ -141,7 +155,8 @@ function hoursPlan(sheets, data, since, now) {
         const value = r[col];
         const managed = String(value).includes('"OTC:' + id + ':' + day + '"');
         if (day === closedWeek && day >= first) {
-          report.push({id, name:person.name, minutes, days:days.size, open,
+          report.push({id, name:person.name, minutes, days:days.size, records, open,
+            inactivity: r[col+2] === "Inact. total" ? "total" : r[col+2] === "Inact. parcial" ? "parcial" : undefined,
             manual: !empty(value) && !managed});
         }
         if (empty(value) || managed) {
@@ -168,7 +183,7 @@ function hoursPlan(sheets, data, since, now) {
       if (!included.has(id) && p.start < closedWeek + 7) report.push({id, name:p.name, missing:true});
     }
   }
-  return { requests, report, closedWeek, gaps, stats: { matched, missing: missing + people.size - tracked.length, cells, manual } };
+  return { requests, report, summary, closedWeek, gaps, stats: { matched, missing: missing + people.size - tracked.length, cells, manual } };
 }
 
 function windowFor(now, completed) {

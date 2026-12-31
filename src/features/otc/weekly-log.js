@@ -6,23 +6,51 @@ const { iso } = require("./monthly-hours");
 
 const date = day => iso(day).split("-").reverse().join("/");
 const hash = text => createHash("sha256").update(text).digest("hex");
+const duration = minutes => Math.floor(minutes/60) + "h " + String(minutes%60).padStart(2,"0") + "m";
 function pages(week, entries) {
   const people = [...entries].sort((a,b) => a.name.localeCompare(b.name,"es",{sensitivity:"base"}) || a.id.localeCompare(b.id));
+  const known = people.filter(p=>!p.missing);
+  const worked = known.filter(p=>p.days || p.minutes || p.open).sort((a,b)=>b.minutes-a.minutes);
+  const groups = [
+    ["Han fichado esta semana", worked],
+    ["No han fichado", known.filter(p=>!p.days && !p.minutes && !p.open)],
+    ["Pendientes de vincular o revisar", people.filter(p=>p.missing)]
+  ];
+  const total = known.reduce((n,p)=>n+p.minutes,0);
+  const records = known.reduce((n,p)=>n+(p.records ?? p.days),0);
+  const title = "📋 Resumen semanal · " + date(week) + " → " + date(week+6);
+  const footer = {text:"Global semanal · " + duration(total) + " | " + records +
+    (records===1?" registro":" registros") + " · Días con entrada · Madrid"};
   const parts = [];
-  for (let i=0;i<people.length;i+=15) {
-    const lines = people.slice(i,i+15).map(r=>{
-      const name = escapeMarkdown(r.name.replace(/\s+/g," ").trim().slice(0,40));
-      if (r.missing) return name + " · Pendiente de revisión";
-      const rank = 1 + people.filter(p => p.minutes > r.minutes).length;
-      const top = rank <= 3 && r.minutes >= 1200 ? " · Top " + rank : "";
-      const duration = Math.floor(r.minutes/60) + "h " + String(r.minutes%60).padStart(2,"0") + "m";
-      return name + " · **" + duration + "** · " + r.days + (r.days===1?" día":" días") + top +
-        (r.open ? " · Abierto" : "") + (r.manual ? " · Excel manual" : "");
-    });
-    parts.push("**EMS · " + date(week) + " al " + date(week+6) + " · " + (parts.length+1) + "/" +
-      Math.ceil(people.length/15) + "**\nHoras cerradas en OTC y días distintos con entrada · Madrid\n\n" + lines.join("\n"));
+  let body = "";
+  for (const [label, rows] of groups) {
+    if (!rows.length) continue;
+    const heading = "**" + label + " (" + rows.length + ")**";
+    for (const [i,r] of rows.entries()) {
+      const name = escapeMarkdown(r.name.replace(/\s+/g," ").trim().slice(0,60));
+      const fields = ["**" + name + "**"];
+      if (rows === worked) {
+        fields.push("`" + duration(r.minutes) + "`", "`" + r.days + "d`");
+        const rank = 1 + worked.filter(p=>p.minutes>r.minutes).length;
+        if (rank<=3 && r.minutes>=1200) fields.push("Top " + rank);
+        if (r.open) fields.push("Turno abierto");
+      }
+      if (r.inactivity) fields.push("*Inactividad " + r.inactivity + "*");
+      if (r.manual) fields.push("Excel manual");
+      if (r.review) fields.push("**Expulsión · revisar continuidad**");
+      const line = fields.join(" · ");
+      const prefix = i===0 ? (body?"\n\n":"") + heading + "\n" : "\n";
+      if (body.length + prefix.length + line.length > 4050) {
+        parts.push(body);
+        body = heading + (i ? " (continuación)" : "") + "\n" + line;
+      } else body += prefix + line;
+    }
   }
-  return parts;
+  if (body) parts.push(body);
+  return parts.map((description,i)=>({
+    color:0x9b59b6, description, footer,
+    title:title + (parts.length>1 ? " · " + (i+1) + "/" + parts.length : "")
+  }));
 }
 
 function weeklyLog(client, config) {
@@ -39,13 +67,17 @@ function weeklyLog(client, config) {
     }
     state.entries = [...entries.values()];
     let channel;
-    for (const [i,content] of pages(week,state.entries).entries()) {
-      const digest = hash(content);
+    const embeds = pages(week,state.entries);
+    for (let i=0; i<Math.max(embeds.length,state.messages.length); i++) {
+      // If the summary shrinks, retire the extra pages without deleting history.
+      const payload = embeds[i] ? {content:"",embeds:[embeds[i]]} :
+        {content:"Resumen actualizado en las páginas anteriores.",embeds:[]};
+      const digest = hash(JSON.stringify(payload));
       const old = state.messages[i];
       if (old?.digest === digest) continue;
       channel ||= await client.channels.fetch(LOG_CHANNEL_ID);
       if (channel?.id !== LOG_CHANNEL_ID || channel.guildId !== config.guildId || !channel.isTextBased()) throw new Error("canal");
-      const payload = { content, allowedMentions:{parse:[]} };
+      payload.allowedMentions = {parse:[]};
       const message = old
         ? await channel.messages.edit(old.id,payload)
         : await channel.send({...payload,nonce:hash(config.guildId+":"+week+":"+i).slice(0,24),enforceNonce:true});
