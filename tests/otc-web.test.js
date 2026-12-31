@@ -31,13 +31,14 @@ function fixture(initialRole, company = "EMS-LANARANJARP", behavior = "normal") 
         const role = sessionStorage.role || "${initialRole || ""}";
         if(role) {
           const tr = (role==='Inactive' ? tblEmployeeArchives : tblEmployees).insertRow();
-          window.acEmployees = [{UserId: 23, UserName: "${discordId}"}];
+          window.acEmployees = [{UserId: 23, UserName: "${discordId}"},{UserId: 10, UserName: "testAdmin", Role:"Admin"}];
           tr.setAttribute("index", "0");
           tr.innerHTML = '<td><input type="checkbox" name="checkedUser"></td><td>${discordId}</td><td></td><td>Ana Prueba</td><td>${department}</td><td>'+role+'</td>';
         } else tblEmployeeArchives.textContent="There is no inactive user in selected department.";
       </script>`,
     "/t1/mListview.html": `<input id="txtStart"><input id="txtEnd">
-      <table id="tblUsers"><tr userid="23" sname="Ana Prueba" onclick="selectEmployee()"><td>Ana Prueba</td></tr></table>
+      <select id="cmbDepartments"><option value="-1">All</option></select>
+      <table id="tblUsers"><tr userid="-1" onclick="selectEmployee(-1)"><td>All Users</td></tr><tr userid="23" sname="Ana Prueba" onclick="selectEmployee()"><td>Ana Prueba</td></tr></table>
       <div id="divLocations"><button id="mListView_btnAddTime">Add</button></div>
       <div id="dialogEditTimeCards" hidden>
         <span id="dialogTcTitle">Modify Working Entry</span>
@@ -46,14 +47,15 @@ function fixture(initialRole, company = "EMS-LANARANJARP", behavior = "normal") 
         <textarea id="txtNote">Nota previa</textarea><button id="btnCreate" onclick="save()">Save</button>
       </div>
       <script>
-      function selectEmployee() {
-        window.employeeId=23;
+      function selectEmployee(uid=23) {
+        window.employeeId=uid;
         divLocations.innerHTML="loading ...";
         setTimeout(() => {
           if(!['21/12/2025','22/12/2025'].includes(txtStart.value) || txtEnd.value!=='22/12/2025') return;
           const original={ UserId:23, TimeCardId:42, EntryType:0, InDateTime:'2025-12-22 17:56:00',
             OutDateTime:'2025-12-22 '+(sessionStorage.out || '20:46')+':00', ManagerComment:'Nota previa' };
           window.aLocations=[{...original, UserId:24}, {...original, EntryType:1}, {...original, OutDateTime:'0000-00-00 00:00:00'}, original];
+          window.acTimeCards=aLocations;
           if ('${behavior}'==='duplicate') aLocations.push({...original,TimeCardId:55});
           divLocations.innerHTML='<button id="mListView_btnAddTime">Add</button><table><tr index="3"><td><a href="#" action="edit" onclick="modify()">edit</a></td></tr></table>';
         }, 20);
@@ -136,4 +138,15 @@ test("List View rechaza UID, salida, registro o diálogo distintos y no repite u
     await assert.rejects(admin.deduct({ ...request, ...patch }));
     assert.equal(calls.filter(v => v === "save").length, mode === "unchanged" ? 1 : 0);
   }
+});
+
+test("El informe colectivo lee la semana en una sola página sin editar ni devolver notas privadas", async () => {
+  const { admin, calls }=fixture("Employee");
+  const data=await admin.hours("2025-12-21","2025-12-22");
+  assert.deepEqual(data.users,[discordId]);
+  assert.equal(data.shifts.length,2);
+  assert.equal(data.shifts[1].end,"2025-12-22 20:46:00");
+  assert.doesNotMatch(JSON.stringify(data),/Nota previa|testAdmin/);
+  assert.equal(calls.filter(v=>v==="/t1/mListview.html").length,1);
+  assert.ok(!calls.includes("save"));
 });

@@ -1,3 +1,6 @@
+const { createJsonStore } = require("../../storage");
+const { ordered } = require("./sheet-order");
+const { hoursPlan, windowFor, nextMonday } = require("./monthly-hours");
 const { JWT } = require("google-auth-library");
 const { createSyncStore } = require("./credentials");
 
@@ -37,23 +40,25 @@ function googleApi(config, fetchImpl = globalThis.fetch) {
       check(!file.trashed && file.capabilities?.canEdit && file.permissions?.length &&
         file.permissions.every(p => p.type === "user" && !p.deleted), "privacidad");
       const query = new URLSearchParams({
-        fields: "sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue))))"
+        fields: "sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(userEnteredValue,note))))"
       });
-      query.append("ranges", "'" + master + "'!B5:L95");
+      query.append("ranges", "'" + master + "'!B5:M95");
       for (const month of months) query.append("ranges", "'" + month + "'!B4:S95");
       const result = await request(base + "?" + query);
       return result.sheets.map(({ properties, data }) => {
         const { startRow, startColumn, rowData } = data[0];
-        const rows = [];
+        const rows = [], raw = [];
         for (const [i, record] of rowData.entries()) {
           const values = [];
+          raw[startRow+i+1] = [];
           for (const [j, v] of (record.values || []).entries()) {
+            raw[startRow+i+1][startColumn+j] = v;
             const field = v.userEnteredValue;
             values[startColumn + j] = field?.stringValue ?? field?.numberValue ?? field?.boolValue ?? field?.formulaValue;
           }
           rows[startRow + i + 1] = values;
         }
-        return { ...properties, rows };
+        return { ...properties, rows, raw };
       });
     },
     write: requests => request(base + ":batchUpdate", { requests })
@@ -136,19 +141,25 @@ function plan(sheets, { discordId, name, password, day, type }) {
 
 // The latest pending intent per employee survives outages and restarts. A retry
 // re-reads Sheets and never repeats the OTC operation or the Discord DM.
-function createSheetSync(config, { api, now = Date.now, interval = 60000 } = {}) {
+function createSheetSync(config, { api, admin, sendReport, now = Date.now, interval = 60000 } = {}) {
   const options = config.emsSheets;
   if (!options?.id) return null;
   const store = createSyncStore(config.dataDir, config.guildId, options.id);
   let tail = Promise.resolve();
+  function serialized(task) {
+    const result = tail.then(task);
+    tail = result.catch(() => {});
+    return result;
+  }
   function enqueue(id) {
-    tail = tail.then(async () => {
+    return serialized(async () => {
       try {
         const saved = store.get(id);
         if (!saved) return true;
         const event = JSON.parse(saved);
         api ||= googleApi(options);
-        const requests = plan(await api.read(), event);
+        const sheets = await api.read();
+        const requests = ordered(sheets, plan(sheets, event));
         if (store.get(id) !== saved) return false;
         if (requests.length) await api.write(requests);
         if (store.get(id) === saved) store.remove(id);
@@ -160,7 +171,6 @@ function createSheetSync(config, { api, now = Date.now, interval = 60000 } = {})
         return false;
       }
     });
-    return tail;
   }
   async function sync(event) {
     try {
@@ -176,6 +186,44 @@ function createSheetSync(config, { api, now = Date.now, interval = 60000 } = {})
       }
       return complete;
     } catch { console.error("No se pudo leer la cola privada de Google Sheets."); return false; }
+  }
+  const checkpoint = createJsonStore(config.dataDir, "ems-hours-2027.json", {});
+  async function refreshHours() {
+    if (!admin?.hours) return;
+    const saved = checkpoint.read();
+    const range = windowFor(now(), saved.sheet === options.id ? saved.week : null);
+    if (!range) return;
+    let stage = "lectura OTC";
+    try {
+      // Only lock the spreadsheet after the browser finishes. Account changes
+      // and the hours job must never allocate the same free monthly row.
+      const snapshot = await admin.hours(range.from, range.to);
+      const output = await serialized(async () => {
+        if (dayNumber(now()) !== dayNumber(Date.parse(range.to + "T12:00Z"))) return false;
+        stage = "lectura de la hoja";
+        api ||= googleApi(options);
+        const sheets = await api.read();
+        stage = "cálculo";
+        const { requests: input, stats, report, closedWeek } = hoursPlan(sheets, snapshot, range.since, now());
+        const requests = ordered(sheets,input);
+        stage = "escritura";
+        if (requests.length) await api.write(requests);
+        checkpoint.write({ sheet: options.id, week: range.week });
+        console.log("Horas EMS: " + stats.matched + " fichas mensuales, " + stats.cells +
+          " horas semanales actualizadas, " + stats.manual + " celdas manuales, " +
+          stats.missing + " sin vincular. Cambios: " + requests.length + ".");
+        return {stats,closedWeek,report};
+      });
+      if (!output) return false;
+      stage = "informe semanal";
+      if (output.report.length && sendReport) await sendReport(output.closedWeek, output.report);
+      return output.stats;
+    } catch (error) {
+      const code = /^(usuarios|listado|identidades|mes-lleno|calendario|google-\d{3}|plantilla|privacidad)$/.test(error?.message)
+        ? error.message : stage;
+      console.error("Horas EMS: pendiente de reintento en " + code + ".");
+      return false;
+    }
   }
   function start() {
     // Check access without writing any records or logging Google responses.
@@ -196,8 +244,17 @@ function createSheetSync(config, { api, now = Date.now, interval = 60000 } = {})
       setTimeout(run, interval).unref();
     }
     run();
+    if (admin?.hours) {
+      async function tick() {
+        const boundary = nextMonday(now());
+        const result = await refreshHours().catch(() => false);
+        const interval = (result === false ? 5 : 30) * 60000;
+        setTimeout(tick, Math.max(100, Math.min(interval, boundary - now()))).unref();
+      }
+      setTimeout(tick, 10000).unref();
+    }
   }
-  return { sync, start, retry };
+  return { sync, start, retry, refreshHours };
 }
 
 module.exports = { createSheetSync, googleApi, plan, dayNumber };

@@ -12,13 +12,14 @@ function check(ok) {
   if (!ok) throw new Error("No se pudo verificar el fichaje OTC.");
 }
 
-async function list(page, employee, from, to) {
+async function loadView(page, employee, from, to) {
   await page.goto(listUrl, { waitUntil: "domcontentloaded" });
   check(page.url().split(/[?#]/)[0] === listUrl);
   const loaded = page.locator("#divLocations #mListView_btnAddTime");
   await loaded.waitFor({ state: "attached" });
   const selected = page.locator('#tblUsers tr[userid="' + employee.uid + '"]');
-  check(await selected.count() === 1 && (await selected.getAttribute("sname"))?.trim() === employee.name);
+  check(await selected.count() === 1);
+  if (employee.uid !== "-1") check((await selected.getAttribute("sname"))?.trim() === employee.name);
   // Set both fields before triggering the single refresh via the employee row.
   await page.evaluate(({ from, to }) => {
     document.querySelector("#txtStart").value = from;
@@ -28,6 +29,43 @@ async function list(page, employee, from, to) {
   await loaded.waitFor({ state: "attached" });
   check(await page.locator("#txtStart").inputValue() === dateUK(from) &&
     await page.locator("#txtEnd").inputValue() === dateUK(to));
+}
+
+// Read a single complete List View instead of logging in once per employee.
+// Only pass exact Discord usernames, opaque timecard IDs and dates to Node.
+async function teamHours(page, admin, from, to) {
+  await page.locator("#tblEmployees tr td").first().waitFor();
+  const accounts = await page.evaluate(admin => {
+    const users = window.acEmployees;
+    if (!Array.isArray(users) || !users.some(v => v.UserName === admin && v.Role === "Admin") ||
+        document.querySelector("#cmbDepartments")?.value !== "-1" || document.querySelector("#txtSearch")?.value !== "") return null;
+    return users.filter(v => v.Role !== "Inactive" && typeof v.UserName === "string" && /^\d{17,20}$/.test(v.UserName))
+      .map(v => [String(v.UserId), v.UserName]);
+  }, admin);
+  if (!accounts?.length) throw new Error("usuarios");
+  await loadView(page, { uid: "-1" }, from, to);
+  const records = await page.evaluate(accounts => {
+    if (String(window.employeeId) !== "-1" || !Array.isArray(window.acTimeCards) ||
+        document.querySelector("#cmbDepartments")?.value !== "-1") return null;
+    const listed = new Set([...document.querySelectorAll("#tblUsers tr[userid]")].map(r => r.getAttribute("userid")));
+    const users = accounts.filter(([uid]) => listed.has(uid));
+    const byId = new Map(users);
+    if (!users.length || users.length !== byId.size || users.some(([uid]) => !/^[1-9]\d*$/.test(uid))) return null;
+    return {
+      users: users.map(([,id]) => id),
+      shifts: window.acTimeCards.flatMap(v => {
+        const id = byId.get(String(v.UserId));
+        return id && String(v.EntryType) === "0" ?
+          [{ id, card: String(v.TimeCardId), start: v.InDateTime, end: v.OutDateTime }] : [];
+      })
+    };
+  }, accounts);
+  if (!records) throw new Error("listado");
+  return records;
+}
+
+async function list(page, employee, from, to) {
+  await loadView(page, employee, from, to);
   // These are the rows behind List View's edit links. Only return the bound
   // employee's working entries, never the rest of the table or private notes.
   const entries = await page.evaluate(uid => {
@@ -108,4 +146,4 @@ async function deduct(page, employee, r) {
   return { cardId: r.cardId, end: exit };
 }
 
-module.exports = { list, deduct, safeExit };
+module.exports = { list, deduct, safeExit, teamHours };

@@ -31,6 +31,7 @@ function serializeAccounts(adapter) {
       const result = await adapter.create(data);
       return result === "created" ? onCreated() : { status: result };
     }),
+    hours: (from, to) => enqueue(() => adapter.hours(from, to)),
     listCards: (...args) => enqueue(() => adapter.listCards(...args)),
     deduct: request => enqueue(() => adapter.deduct(request)),
     archive: id => enqueue(() => adapter.archive(id))

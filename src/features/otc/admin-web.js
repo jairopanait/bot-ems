@@ -120,6 +120,9 @@ function createAdminWeb(admin, setupPage) {
   if (!admin?.username || !admin.password) return null;
   async function run(id, task, timeEntry = false) {
     ensure(/^\d{17,20}$/.test(id) && (timeEntry || id !== admin.username));
+    return withSession(task);
+  }
+  async function withSession(task) {
     const { chromium } = require("playwright-core");
     const browser = await chromium.launch({
       executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium",
@@ -155,6 +158,7 @@ function createAdminWeb(admin, setupPage) {
     }, true);
   }
   return {
+    hours: (from, to) => withSession(page => timecards.teamHours(page, admin.username, from, to)),
     listCards: (id, uid, from, to) => withEmployee(id, uid, (page, user) => timecards.list(page, user, from, to)),
     deduct: request => withEmployee(request.userId, request.uid, (page, user) => timecards.deduct(page, user, request)),
     create: data => run(data.discordId, page => createEmployee(page, admin, data)),
