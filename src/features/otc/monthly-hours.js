@@ -78,7 +78,7 @@ function hoursPlan(sheets, data, since, now) {
     const [, name, id, start, end] = master.rows[i] || [];
     if (!validId(id) || !name || !empty(end)) continue;
     if (people.has(id) || (!empty(start) && !Number.isInteger(start))) duplicate.add(id);
-    people.set(id, { name, start: start || first });
+    people.set(id, { name, start: start || first, row:i });
   }
   const byUser = groupShifts(data, now);
   const today = serial(stamp(now).slice(0,10));
@@ -87,6 +87,12 @@ function hoursPlan(sheets, data, since, now) {
   let matched = 0, missing = 0, cells = 0, manual = 0, months = 0;
   const tracked = [...people].filter(([id]) => !duplicate.has(id) && byUser.has(id));
   if (!tracked.length) throw new Error("identidades");
+  const gaps = [];
+  for (const [id, person] of people) {
+    if (duplicate.has(id)) gaps.push(person.row + " (revisar ficha)");
+    else if (!data.users.includes(id)) gaps.push(person.row + " (sin usuario OTC)");
+    else if (!byUser.has(id)) gaps.push(person.row + " (revisar turnos)");
+  }
   for (const sheet of sheets) {
     if (!sheet.title.endsWith(" 27")) continue;
     const weeks = [4,7,10,13,16].map(c => sheet.rows[4]?.[c]).filter(Number.isInteger);
@@ -105,7 +111,7 @@ function hoursPlan(sheets, data, since, now) {
     function put(row, column, value) {
       requests.push({ updateCells: {
         start: { sheetId: sheet.sheetId, rowIndex: row-1, columnIndex: column },
-        rows: [{ values: [{ userEnteredValue: value }] }], fields: "userEnteredValue"
+        rows: [{ values: [value ? { userEnteredValue: value } : {}] }], fields: "userEnteredValue"
       } });
     }
     for (const [id, person] of tracked) {
@@ -141,7 +147,10 @@ function hoursPlan(sheets, data, since, now) {
         if (empty(value) || managed) {
           // A live week without a closed shift is not an absence. Do not mark
           // an unclosed overnight shift as a missed week, either.
-          if (!minutes && (today < day+7 || open)) continue;
+          if (!minutes && (today < day+7 || open)) {
+            if (managed && data.shifts.length) put(row,col,null);
+            continue;
+          }
           const formulaValue = duration(minutes, id, day);
           if (value !== formulaValue) {
             put(row, col, { formulaValue });
@@ -159,7 +168,7 @@ function hoursPlan(sheets, data, since, now) {
       if (!included.has(id) && p.start < closedWeek + 7) report.push({id, name:p.name, missing:true});
     }
   }
-  return { requests, report, closedWeek, stats: { matched, missing: missing + people.size - tracked.length, cells, manual } };
+  return { requests, report, closedWeek, gaps, stats: { matched, missing: missing + people.size - tracked.length, cells, manual } };
 }
 
 function windowFor(now, completed) {

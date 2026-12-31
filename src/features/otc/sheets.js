@@ -204,11 +204,18 @@ function createSheetSync(config, { api, admin, sendReport, now = Date.now, inter
         api ||= googleApi(options);
         const sheets = await api.read();
         stage = "cálculo";
-        const { requests: input, stats, report, closedWeek } = hoursPlan(sheets, snapshot, range.since, now());
+        const { requests: input, stats, report, closedWeek, gaps } = hoursPlan(sheets, snapshot, range.since, now());
         const requests = ordered(sheets,input);
         stage = "escritura";
         if (requests.length) await api.write(requests);
         checkpoint.write({ sheet: options.id, week: range.week });
+        const seen = new Map();
+        for (const shift of snapshot.shifts) {
+          const day = String(shift.start).slice(0,10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(day)) seen.set(day,(seen.get(day)||0)+1);
+        }
+        console.log("Horas EMS: entradas por fecha " + [...seen].sort().map(([d,n])=>d+"="+n).join(", "));
+        if (gaps.length) console.warn("Horas EMS: revisar en Personal Totales antes de ordenar, filas " + gaps.join(", "));
         console.log("Horas EMS: " + stats.matched + " fichas mensuales, " + stats.cells +
           " horas semanales actualizadas, " + stats.manual + " celdas manuales, " +
           stats.missing + " sin vincular. Cambios: " + requests.length + ".");

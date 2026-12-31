@@ -179,3 +179,13 @@ test("Informe solo en el canal de logs, sin reenvíos al reiniciar, actualiza el
   assert.equal(edited.length,1);
   assert.equal(posted.length,4);
 });
+
+test("Si un turno vuelve a abrirse quita el cálculo provisional y distingue cuentas sin vincular",()=>{
+  const book=fixture();
+  apply(book,hoursPlan(book,base,46384,now).requests);
+  const reopened = {users:[id],shifts:[base.shifts[2]]};
+  const revised=hoursPlan(book,reopened,46384,now);
+  assert.deepEqual(revised.gaps,["7 (sin usuario OTC)"]);
+  const clear=revised.requests.find(v=>v.updateCells.start.columnIndex===7);
+  assert.deepEqual(clear.updateCells.rows[0].values,[{}]);
+});
