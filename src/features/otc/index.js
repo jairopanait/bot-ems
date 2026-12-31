@@ -1,3 +1,4 @@
+const { logFooter } = require("../../log-footer");
 const { randomUUID } = require("node:crypto");
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, Events,
@@ -10,6 +11,7 @@ const { createOtcClient, OtcError, OtcAuthError, COMPANY_NAME } = require("./cli
 const { createDeductions, prefix: deductionPrefix } = require("./deductions");
 const { createWeeklyCards } = require("./weekly-cards");
 const { weeklyInactivity } = require("./weekly-inactivity");
+const { hoursChannel, serviceLog } = require("./service-log");
 const { weeklyLog } = require("./weekly-log");
 const { createSheetSync } = require("./sheets");
 const { createAdminWeb } = require("./admin-web");
@@ -48,13 +50,13 @@ function exitReceipt(result) {
       { name: "🔴 Salida", value: exitTime, inline: true },
       { name: "⏱️ Duración", value: formatDuration(result.startedAt, result.confirmedAt, result.timeZone || "Europe/Madrid"), inline: false }
     )
-    .setFooter({ text: "Doctor Salidorro EMS - LaNaranjaRP🍊" })
-    .setTimestamp(result.confirmedAt);
+    .setFooter(logFooter(result.confirmedAt));
 }
 
 function register(client, config, { otc = createOtcClient(), now = Date.now, credentials = createCredentialStore(config.dataDir, config.guildId) } = {}) {
   const admin = serializeAccounts(createAdminWeb(config.otcAdmin));
-  const sheets = createSheetSync(config, { now, admin, sendReport: weeklyLog(client,config),
+  const service = serviceLog(client,config,now);
+  const sheets = createSheetSync(config, { now, admin, onShifts:service.observe, sendReport: weeklyLog(client,config),
     readInactivity: weeklyInactivity(client,config) });
   sheets?.start();
   registerOnboarding(client, config, { admin, otc, sheets });
@@ -71,6 +73,7 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
 
   async function clock(args) {
     const result = await otc.clock(args);
+    service.confirm(args.discordId,result);
     // A failed preview must never make an accepted punch appear unsuccessful.
     try { weekly.remember(args.discordId, result); }
     catch { console.error("No se pudo conservar el recibo semanal de OTC."); }
@@ -263,6 +266,11 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
   }
 
   client.once(Events.ClientReady, () => {
+    service.start();
+    if (sheets) hoursChannel(client,config.guildId).then(
+      channel => console.log("Horas EMS: permisos de envío de fichajes y resumen semanal confirmados en " + channel.id + "."),
+      () => console.error("Horas EMS: revisar el canal semanal y los permisos para enviar mensajes e insertar enlaces.")
+    );
     publishPanel().catch(() => console.error("No se pudo publicar el panel de fichaje OTC."));
     deductions.recover().catch(() => console.error("No se pudieron recuperar las restas pendientes."));
     resumeActivityChecks();
@@ -303,8 +311,8 @@ function register(client, config, { otc = createOtcClient(), now = Date.now, cre
       .setColor(0x7b1113)
       .setTitle("🕒 Fichajes OTC abiertos")
       .setDescription(lines.length ? lines.join("\n") : "No hay fichajes abiertos entre las cuentas OTC vinculadas.")
-      .setFooter({ text: active.length > 25 ? `Mostrando 25 de ${active.length} fichajes · Doctor Salidorro EMS - LaNaranjaRP🍊` : "Doctor Salidorro EMS - LaNaranjaRP🍊" })
-      .setTimestamp();
+      .setFooter(logFooter());
+    if (active.length > 25) embed.addFields({name:"Fichajes visibles",value:"25 de " + active.length});
     await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
   }
 

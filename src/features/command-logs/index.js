@@ -1,3 +1,4 @@
+const { logFooter } = require("../../log-footer");
 const { EmbedBuilder, Events } = require("discord.js");
 
 const LOG_CHANNEL_ID = "1568442270120808569";
@@ -23,8 +24,7 @@ async function sendCommandLog(client, config, { executorId, targetIds, command, 
           { name: "⌨️ Comando que usó", value: `\`${command}\`` },
           { name: "📅 Día y hora", value: `${date} (Europe/Madrid)` }
         )
-        .setFooter({ text: removedRoles ? "BOT EMS · Cambio de roles confirmado" : "BOT EMS · Registro de uso; no confirma la finalización del comando" })
-        .setTimestamp(createdAt);
+        .setFooter(logFooter(createdAt));
       if (!removedRoles) {
         await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
         return;

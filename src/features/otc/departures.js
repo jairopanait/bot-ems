@@ -1,3 +1,5 @@
+const { escapeMarkdown } = require("discord.js");
+const { logFooter } = require("../../log-footer");
 const { createJsonStore } = require("../../storage");
 const { LOG_CHANNEL_ID } = require("./onboarding");
 const { COMPANY_ID } = require("./client");
@@ -48,7 +50,7 @@ async function lookupEmployee(discordId, developerToken, fetchImpl = globalThis.
 
 function registerDepartures(client, config, { admin, sheets, onArchived, lookup = lookupEmployee } = {}) {
   const store = createJsonStore(config.dataDir, "otc-departures.json", {}, { privateFile: true });
-  client.on("emsDeparture", async ({ guildId, discordId, source, eventId }) => {
+  client.on("emsDeparture", async ({ guildId, discordId, source, eventId, executorId, executorName }) => {
     if (guildId !== config.guildId || !reasons.has(source) || !/^\d{17,20}$/.test(discordId)) return;
     try {
       const id = eventId || Date.now();
@@ -59,9 +61,13 @@ function registerDepartures(client, config, { admin, sheets, onArchived, lookup 
       records[key] = record;
       store.write(records);
 
+      let name, uid;
       if (admin) {
         try {
-          const outcome = await admin.archive(discordId);
+          const result = await admin.archive(discordId);
+          const outcome = result?.status || result;
+          name = result?.name;
+          uid = result?.uid;
           if (outcome === "archived" || outcome === "alreadyArchived") {
             record.status = "archived";
             record.check = outcome === "archived" ? "Archivo confirmado." : "La cuenta ya estaba archivada.";
@@ -87,13 +93,22 @@ function registerDepartures(client, config, { admin, sheets, onArchived, lookup 
       const archived = record.status === "archived";
       const channel = await client.channels.fetch(LOG_CHANNEL_ID);
       if (channel?.guildId !== guildId || !channel.isTextBased()) throw new Error();
+      const actor = source === "discord" ? "Doctor Salidorro · Automático al salir del servidor" :
+        executorId ? "<@" + executorId + "> (" + (executorName ? escapeMarkdown(executorName) + " · " : "") + executorId + ")" :
+        "Sin identificar";
+      const fields = [
+        {name:"👤 Nombre IC", value:name ? escapeMarkdown(name).slice(0,200) : "Discord ID · " + discordId, inline:true},
+        {name:"🆔 UID OTC", value:uid || "No disponible", inline:true},
+        {name:"🛡️ Realizado por", value:actor}
+      ];
+      if (!archived || record.check.includes("pendiente") || record.check.includes("Revisa") || record.check.includes("ya estaba")) {
+        fields.push({name:"Estado",value:[reasons.get(source), "Discord ID · "+discordId, record.check,
+          !archived && "Verifica la cuenta en Setting → Users."].filter(Boolean).join("\n")});
+      }
       await channel.send({
-        content: [
-          archived ? "**Cuenta OTC archivada**" : "**Baja OTC pendiente de revisión**", reasons.get(source),
-          `ID de Discord: ${discordId}`, record.check,
-          !archived && "Verifica la cuenta en Setting → Users."
-        ].filter(Boolean).join("\n"),
-        allowedMentions: { parse: [] }
+        embeds:[{title:archived ? "🗃️ Empleado Archivado" : "⚠️ Baja OTC pendiente de revisión",
+          color:archived ? 0xf1a208 : 0xe74c3c, fields, footer:logFooter()}],
+        allowedMentions:{parse:[]}
       });
     } catch {
       console.error("No se pudo registrar o notificar la baja OTC de", discordId);

@@ -50,7 +50,10 @@ async function findUser(page, id, username) {
       for (const [index, row] of [...table.rows].entries()) {
         const value = label => row.cells[cols.indexOf(label)]?.textContent.trim();
         if (row.querySelector("td") && [id, admin].includes(value("Username"))) {
-          users.push({ index, username: value("Username"), name: value("Full Name"),
+          const matches = Array.isArray(window.acEmployees)
+            ? window.acEmployees.filter(v => String(v.UserName) === value("Username")) : [];
+          const uid = matches.length === 1 && /^[1-9]\d*$/.test(matches[0].UserId) ? String(matches[0].UserId) : null;
+          users.push({ index, uid, username: value("Username"), name: value("Full Name"),
             role: value("Role"), department: value("Department") });
         }
       }
@@ -93,13 +96,13 @@ async function createEmployee(page, admin, { discordId, name, password }) {
 async function archiveEmployee(page, admin, discordId) {
   const existing = await findUser(page, discordId, admin.username);
   if (!existing) return "missing";
-  if (existing.role === "Inactive") return "alreadyArchived";
+  if (existing.role === "Inactive") return {status:"alreadyArchived", name:existing.name, uid:existing.uid};
   if (existing.role !== "Employee") return "protected";
   const row = page.locator("#tblEmployees tr").nth(existing.index);
   await row.locator("input[name=checkedUser]").check();
   ensure(await page.locator("input[name=checkedUser]:checked").count() === 1);
   const selected = await findUser(page, discordId, admin.username);
-  ensure(selected?.index === existing.index && selected.role === "Employee" && selected.name === existing.name);
+  ensure(selected?.index === existing.index && selected.role === "Employee" && selected.name === existing.name && selected.uid === existing.uid);
   await page.locator("#btnArchiveSelectdUsers").click();
   const dialog = page.locator("#dialogGroupChange");
   await dialog.waitFor();
@@ -113,7 +116,7 @@ async function archiveEmployee(page, admin, discordId) {
   await page.locator("#tblEmployeeArchives td").filter({ hasText: new RegExp("^" + discordId + "$") })
     .first().waitFor({ state: "attached" });
   ensure((await findUser(page, discordId, admin.username))?.role === "Inactive");
-  return "archived";
+  return {status:"archived", name:existing.name, uid:existing.uid};
 }
 
 function createAdminWeb(admin, setupPage) {

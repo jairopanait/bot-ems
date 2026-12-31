@@ -1,3 +1,4 @@
+const { logFooter } = require("../../log-footer");
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, Events,
   ModalBuilder, TextInputBuilder, TextInputStyle
@@ -97,8 +98,7 @@ function register(client, config) {
           { name: "🏥 Porcentaje para el Hospital · 80%", value: currency(hospital), inline: false },
           { name: "🩸 Porcentaje para el EMS · 20%", value: currency(ems), inline: false }
         )
-        .setFooter({ text: "Doctor Salidorro EMS - LaNaranjaRP🍊" })
-        .setTimestamp();
+        .setFooter(logFooter());
       await output.send({ embeds: [embed], allowedMentions: { parse: [] } });
       await submission.editReply("✅ Venta registrada correctamente.");
     } catch (error) {

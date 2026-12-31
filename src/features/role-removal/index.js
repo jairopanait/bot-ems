@@ -1,3 +1,4 @@
+const { logFooter } = require("../../log-footer");
 const { EmbedBuilder, Events } = require("discord.js");
 
 const ALLOWED_ROLE_ID = "1135516317097660538";
@@ -64,14 +65,13 @@ async function sendRemovalLog(client, config, role, removedIds, executorId) {
     const users = removedIds.slice(index, index + 40).map((userId) => `<@${userId}>`).join("\n");
     const embed = new EmbedBuilder()
       .setColor(0x7b1113)
-      .setTitle("🗑️ Retirada masiva de rol")
+      .setTitle("🗑️ Retirada masiva de rol" + (removedIds.length > 40 ? " · Parte " + (1+Math.floor(index/40)) : ""))
       .setDescription(`El rol <@&${role.id}> se retiró de los siguientes usuarios:`)
       .addFields(
         { name: "Usuarios retirados", value: users || "—" },
         { name: "Ejecutado por", value: `<@${executorId}>` }
       )
-      .setFooter({ text: `Doctor Salidorro EMS - LaNaranjaRP🍊 · Parte ${Math.floor(index / 40) + 1}` })
-      .setTimestamp();
+      .setFooter(logFooter());
     await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
   }
 }
@@ -133,8 +133,8 @@ function register(client, config) {
           { name: "Ejecutado por", value: "<@" + message.author.id + ">", inline: true },
           { name: "Estado", value: blockedRole ? "Se detuvo: " + remainingCount + " miembro(s) aún conserva(n) <@&" + blockedRole.id + ">. No se procesaron los roles siguientes." : "Todos los roles se verificaron sin miembros.", inline: false }
         )
-        .setFooter({ text: totalFailed ? totalFailed + " retirada(s) no pudieron completarse · Doctor Salidorro EMS - LaNaranjaRP🍊" : "Doctor Salidorro EMS - LaNaranjaRP🍊" })
-        .setTimestamp();
+        .setFooter(logFooter());
+      if (totalFailed) embed.addFields({ name: "Retiradas fallidas", value: String(totalFailed) });
       await notice.edit({ content: "", embeds: [embed], allowedMentions: { parse: [] } });
     } catch (error) {
       console.error("Error en !quitar:", error);

@@ -1,3 +1,4 @@
+const { logFooter } = require("../../log-footer");
 const {
   ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, EmbedBuilder, Events,
   LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle
@@ -31,8 +32,7 @@ function register(client, config) {
         { name: "🎖️ Rango solicitado", value: rango, inline: true },
         { name: "🆔 ID", value: `\`${id}\``, inline: true }
       )
-      .setFooter({ text: "Doctor Salidorro EMS - LaNaranjaRP🍊" })
-      .setTimestamp();
+      .setFooter(logFooter());
     await channel.send({
       content: `<@&${NOTIFY_ROLE_ID}>`,
       embeds: [embed],

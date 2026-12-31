@@ -106,7 +106,7 @@ test("T1 no sobrescribe cuentas activas ni archivadas", async () => {
 });
 
 test("T1 solo archiva Employee por Username exacto y verifica el resultado", async () => {
-  assert.equal(await fixture("Employee").admin.archive(discordId), "archived");
+  assert.deepEqual(await fixture("Employee").admin.archive(discordId), {status:"archived",name:"Ana Prueba",uid:"23"});
   assert.equal(await fixture("Manager").admin.archive(discordId), "protected");
   assert.equal(await fixture().admin.archive(discordId), "missing");
 });

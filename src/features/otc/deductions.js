@@ -1,3 +1,4 @@
+const { logFooter } = require("../../log-footer");
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const {
@@ -55,7 +56,8 @@ function review(r) {
       { name: "Tiempo solicitado", value: duration(r.minutes), inline: true },
       { name: "Salida propuesta", value: stamp(r.end - 60000 * r.minutes), inline: true },
       { name: "Motivo", value: escapeMarkdown(r.reason).slice(0, 1024) }
-    ).setFooter({ text: r.source }).setTimestamp(r.created);
+    ).setFooter(logFooter(r.created));
+  if (r.source) embed.addFields({ name: "Origen", value: r.source });
   const items = [];
   if (r.reviewer) embed.addFields({ name: "Revisado por", value: "<@" + r.reviewer + ">" });
   if (r.status === "pending") {

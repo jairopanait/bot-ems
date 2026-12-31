@@ -63,7 +63,7 @@ test("Registro acotado al servidor, persistente, sin duplicados ni secretos ante
   await receive({ ...event, source: "discord" });
   assert.equal(queries, 3);
   assert.equal(logs.length, 3);
-  assert.match(logs[2].content, /Salida del servidor/);
+  assert.match(JSON.stringify(logs[2].embeds), /Salida del servidor/);
   const data = fs.readFileSync(path.join(dataDir, "otc-departures.json"), "utf8");
   assert.doesNotMatch(data + JSON.stringify(logs), /private/);
   assert.deepEqual(Object.values(JSON.parse(data)).map(r => r.status), ["pending", "pending", "pending"]);
@@ -118,6 +118,7 @@ test("Los tres flujos de Discord emiten la baja solo al finalizar y nunca por de
   await leave({ ...member, roles: { cache: new Map() } });
   await leave(member);
   assert.deepEqual(events.map(e => e.source), ["expulsion", "renuncia", "discord"]);
+  assert.deepEqual(events.map(e=>e.executorId),["admin","admin",undefined]);
   assert.ok(events.every(e => e.discordId === discordId && e.guildId === "ems"));
 });
 
@@ -126,8 +127,8 @@ test("Archiva las tres clases de baja y conserva el acceso local si OTC no confi
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const logs = [], ids = [], revoked = [];
   const client = new EventEmitter();
-  client.channels = { fetch: async () => ({ guildId: "ems", isTextBased: () => true, send: async p => logs.push(p.content) }) };
-  const outcomes = ["archived", "alreadyArchived", "protected", "error"];
+  client.channels = { fetch: async () => ({ guildId: "ems", isTextBased: () => true, send: async p => logs.push(p.embeds[0]) }) };
+  const outcomes = [{status:"archived",name:"Ana Pérez",uid:"97312"}, "alreadyArchived", "protected", "error"];
   registerDepartures(client, { guildId: "ems", dataDir }, {
     admin: { archive: async id => {
       ids.push(id);
@@ -139,12 +140,16 @@ test("Archiva las tres clases de baja y conserva el acceso local si OTC no confi
   });
   const receive = client.listeners("emsDeparture")[0];
   for (const [i, source] of ["discord", "expulsion", "renuncia", "discord"].entries()) {
-    await receive({ guildId: "ems", discordId, eventId: String(i), source });
+    await receive({ guildId: "ems", discordId, eventId: String(i), source, executorId:"123456789012345679", executorName:"gestor" });
   }
   assert.deepEqual(ids, Array(4).fill(discordId));
   assert.deepEqual(revoked, [discordId, discordId]);
-  assert.match(logs[0], /archivada/);
-  assert.match(logs[2], /protegida/);
-  assert.match(logs[3], /pendiente/);
+  assert.match(logs[0].title, /Empleado Archivado/);
+  assert.deepEqual(logs[0].fields.slice(0,2).map(f=>f.value),["Ana Pérez","97312"]);
+  assert.match(logs[0].fields[2].value,/Automático/);
+  assert.match(logs[0].footer.text,/^Doctor Salidorro anda trabajando \(/);
+  assert.match(logs[1].fields[2].value,/gestor/);
+  assert.match(JSON.stringify(logs[2]), /protegida/);
+  assert.match(logs[3].title, /pendiente/);
   assert.doesNotMatch(JSON.stringify(logs), /private/);
 });

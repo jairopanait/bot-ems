@@ -1,3 +1,4 @@
+const { logFooter } = require("../../log-footer");
 const { EmbedBuilder, Events } = require("discord.js");
 
 const CHANNEL_ID = "1129104003771420835";
@@ -42,7 +43,7 @@ function register(client, config) {
           { name: "Nombre / apodo", value: member.displayName || "No disponible", inline: true },
           { name: "Rangos EMS que tenía", value: rankNames.length ? rankNames.join(", ") : "No se encontraron rangos EMS." }
         )
-        .setTimestamp();
+        .setFooter(logFooter());
 
       await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
     } catch (error) {

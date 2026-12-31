@@ -157,12 +157,13 @@ test("El lunes cierra en Madrid incluso con horario de verano y cuenta días de 
   assert.equal(hoursPlan(fixture(),{users:[id],shifts:[]},46384,Date.parse("2026-12-31T12:00Z")).report.length,0);
 });
 
-test("Informe solo en el canal de logs, sin reenvíos al reiniciar, actualiza el original tras cerrar un turno",async t=>{
+test("Informe solo en el canal semanal, sin reenvíos al reiniciar, actualiza el original tras cerrar un turno",async t=>{
   const {weeklyLog}=require("../src/features/otc/weekly-log");
   const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),"ems-week-"));
   t.after(()=>fs.rmSync(dataDir,{recursive:true,force:true}));
   const posted=[], edited=[];
-  const log = {id:"1586462175713558608",guildId:"g",isTextBased:()=>true,
+  const log = {id:"1588059121322565673",guildId:"g",isSendable:()=>true,isThread:()=>false,
+    guild:{members:{me:{}}},permissionsFor:()=>({has:()=>true}),
     send:async msg=>{posted.push(msg);return {id:String(posted.length)};},
     messages:{edit:async(id,msg)=>{ edited.push(msg);return {id}; }}};
   const start=()=>weeklyLog({channels:{fetch:async id=>{assert.equal(id,log.id);return log;}}},{dataDir,guildId:"g"});
@@ -201,7 +202,8 @@ test("El resumen separa a quienes no ficharon, cuenta entradas de cero minutos y
   const [page]=pages(46384,list);
   assert.match(page.description,/Han fichado esta semana \(2\).*\*\*C\*\*.*Top 1.*Inactividad total.*\*\*B\*\*.*0h 00m.*1d.*No han fichado \(1\).*Ana.*Expulsión.*Pendientes.*D/s);
   assert.doesNotMatch(page.description,/[✅❌]/);
-  assert.match(page.footer.text,/20h 00m .*5 registros/);
+  assert.match(page.footer.text,/^Doctor Salidorro anda trabajando \(/);
+  assert.match(page.fields[0].value,/20h 00m .*5 registros/);
   const large=pages(46384,Array.from({length:90},(_,i)=>({...list[1],id:String(i),name:"*".repeat(60)})));
   assert.ok(large.length>1 && large.every(p=>p.description.length<=4096));
 });
@@ -257,4 +259,17 @@ test("Al cierre lee la revisión del resumen por ID después de escribir y el ro
   assert.equal(book[1].rows[7][9],"Inact. total");
   assert.equal(report.find(p=>p.id===id).inactivity,undefined);
   assert.deepEqual(report.filter(p=>p.review).map(p=>p.id),[other]);
+});
+
+test("El resumen rechaza el canal administrativo, otro servidor o permisos insuficientes",async()=>{
+  const {hoursChannel}=require("../src/features/otc/service-log");
+  const {LOG_CHANNEL_ID}=require("../src/features/otc/onboarding");
+  assert.equal(LOG_CHANNEL_ID,"1586462175713558608");
+  const channel={id:LOG_CHANNEL_ID,guildId:"g",isSendable:()=>true,isThread:()=>false,
+    guild:{members:{me:{}}},permissionsFor:()=>({has:()=>false})};
+  const client={channels:{fetch:async()=>channel}};
+  await assert.rejects(hoursChannel(client,"g"),/canal/);
+  channel.id="1588059121322565673";
+  await assert.rejects(hoursChannel(client,"otro"),/canal/);
+  await assert.rejects(hoursChannel(client,"g"),/permisos/);
 });

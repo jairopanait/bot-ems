@@ -91,7 +91,8 @@ function createOtcClient({ fetchImpl = globalThis.fetch } = {}) {
       noBreakLockOut: user.NoBreakLockOut, noBreakLockOutHours: user.NoBreakLockOutHours
     });
     if (result !== "SUCCESS") throw new OtcError("OTC no ha confirmado el fichaje. Revisa tu estado en su web antes de volver a intentarlo.");
-    return { action, confirmedAt: new Date(), employeeName: user.FullName || [user.FirstName, user.LastName].filter(Boolean).join(" ") || user.Name || user.UserName || discordId, startedAt: state.sInDateTime, timeZone };
+    const card = action==="out" && /^[1-9]\d*$/.test(state.timecardId) ? String(state.timecardId) : undefined;
+    return { action, card, confirmedAt: new Date(), employeeName: user.FullName || [user.FirstName, user.LastName].filter(Boolean).join(" ") || user.Name || user.UserName || discordId, startedAt: state.sInDateTime, timeZone };
   }
   return { clock, authenticate, getCurrentShift };
 }

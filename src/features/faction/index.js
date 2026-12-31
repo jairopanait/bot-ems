@@ -76,7 +76,8 @@ function register(client, rootConfig) {
     if (!channel?.isTextBased()) throw new Error("El canal de salida no existe o no permite mensajes.");
     await channel.send({ content: template(member, message.createdAt, reason, blacklisted), allowedMentions: { parse: [] } });
     if (wasEms && !member.user.bot && !message.author.bot) client.emit("emsDeparture", {
-      guildId: message.guild.id, discordId: member.id, source: "expulsion", eventId: message.id
+      guildId: message.guild.id, discordId: member.id, source: "expulsion", eventId: message.id,
+      executorId:message.author.id, executorName:message.author.username
     });
   }
 

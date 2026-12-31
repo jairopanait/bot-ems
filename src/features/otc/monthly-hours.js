@@ -60,7 +60,7 @@ function groupShifts({ users, shifts }, now) {
       invalid.add(id);
       continue;
     }
-    byUser.get(id).push({ begin, finish });
+    byUser.get(id).push({ card, begin, finish });
   }
   for (const [id, entries] of byUser) {
     entries.sort((a,b) => a.begin - b.begin);
@@ -183,7 +183,10 @@ function hoursPlan(sheets, data, since, now, inactive = new Set()) {
       if (!included.has(id) && p.start < closedWeek + 7) report.push({id, name:p.name, missing:true});
     }
   }
-  return { requests, report, summary, closedWeek, gaps, stats: { matched, missing: missing + people.size - tracked.length, cells, manual } };
+  const shifts = tracked.flatMap(([id,person])=>byUser.get(id)
+    .filter(s=>s.begin>=midnight(person.start))
+    .map(s=>({id,name:person.name,...s})));
+  return { requests, report, shifts, summary, closedWeek, gaps, stats: { matched, missing: missing + people.size - tracked.length, cells, manual } };
 }
 
 function windowFor(now, completed) {

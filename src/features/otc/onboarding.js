@@ -1,3 +1,4 @@
+const { logFooter } = require("../../log-footer");
 const { randomInt } = require("node:crypto");
 const { ChannelType, EmbedBuilder, PermissionFlagsBits, escapeMarkdown, spoiler, inlineCode } = require("discord.js");
 const { createJsonStore } = require("../../storage");
@@ -105,8 +106,7 @@ async function notify(client, template, name, discordId, executorId, { status, u
       { name: "Estado", value: notices[status] },
       ...(synced == null ? [] : [{ name: "Google Sheets", value: synced ? "Ficha actualizada." : "Sincronización pendiente. Revisa la configuración." }])
     )
-    .setFooter({ text: "EMS · Company " + COMPANY_ID })
-    .setTimestamp();
+    .setFooter(logFooter());
   await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
 }
 

@@ -1,3 +1,4 @@
+const { logFooter } = require("../../log-footer");
 const {
   ActionRowBuilder,
   ButtonBuilder,
@@ -92,7 +93,7 @@ function register(client, rootConfig) {
         name: `→ ${question.label}:`,
         value: answers[question.key].slice(0, 1024)
       })))
-      .setTimestamp();
+      .setFooter(logFooter());
 
     await channel.send({
       content: `Usuario: <@${interaction.user.id}>\nDiscord: **${interaction.user.tag}**\nID: \`${interaction.user.id}\``,

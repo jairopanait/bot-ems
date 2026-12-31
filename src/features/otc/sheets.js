@@ -149,7 +149,7 @@ function plan(sheets, { discordId, name, password, day, type }) {
 
 // The latest pending intent per employee survives outages and restarts. A retry
 // re-reads Sheets and never repeats the OTC operation or the Discord DM.
-function createSheetSync(config, { api, admin, readInactivity, sendReport, now = Date.now, interval = 60000 } = {}) {
+function createSheetSync(config, { api, admin, readInactivity, onShifts, sendReport, now = Date.now, interval = 60000 } = {}) {
   const options = config.emsSheets;
   if (!options?.id) return null;
   const store = createSyncStore(config.dataDir, config.guildId, options.id);
@@ -225,7 +225,8 @@ function createSheetSync(config, { api, admin, readInactivity, sendReport, now =
         }
         if (dayNumber(now()) !== dayNumber(Date.parse(range.to + "T12:00Z"))) return false;
         stage = "cálculo";
-        const { requests: input, stats, report, summary, closedWeek, gaps } = hoursPlan(sheets, snapshot, range.since, now(), inactive);
+        const { requests: input, stats, report, shifts, summary, closedWeek, gaps } = hoursPlan(sheets, snapshot, range.since, now(), inactive);
+        onShifts?.(shifts);
         const requests = ordered(sheets,input);
         stage = "escritura";
         if (requests.length) await api.write(requests);
