@@ -139,7 +139,7 @@ Los avisos de archivo confirmado y baja pendiente llegan al canal de altas y baj
 
 ### Horas, ascensos y top semanal de 2027
 
-El bot usa la misma cuenta administradora para consultar Users y List View en modo lectura al arrancar y cada 30 minutos. Si falla, lo vuelve a intentar tras cinco minutos. Procesa la semana actual, las dos anteriores y cualquier semana pendiente desde el último ciclo. El calendario usa el mes del domingo de cada semana, del 28/12/2026 al 26/12/2027. La columna M de Personal Totales indica qué parte del saldo inicial ya corresponde a la primera semana. Enero descuenta ese solapamiento en el acumulado, manteniendo las horas completas de la semana para el top.
+El bot usa la misma cuenta administradora para consultar Users y List View en modo lectura al arrancar y cada 30 minutos. Si falla, lo vuelve a intentar tras cinco minutos. Procesa la semana actual, las dos anteriores y cualquier semana pendiente desde el último ciclo. El calendario usa el mes del domingo de cada semana, del 28/12/2026 al 26/12/2027. En el libro de 2026, 28/12 era la fecha de cierre de la semana del 21 al 27 de diciembre. La columna M de Personal Totales conserva ese dato histórico, ya incluido en F. Enero suma íntegramente los turnos desde las 00:00 del lunes 28/12/2026.
 
 Solo se enlazan nombres de usuario OTC que coincidan exactamente con un ID de Discord activo. Los turnos cerrados se reparten por lunes a medianoche de Madrid, se suman por persona y se redondean al minuto. No se incluyen ajustes sueltos ni ausencias como horas trabajadas. Un turno abierto no cuenta hasta el cierre. Los registros ambiguos, repetidos con datos distintos o solapados requieren revisión. Los recuentos en Railway aparecen bajo «Horas EMS».
 
